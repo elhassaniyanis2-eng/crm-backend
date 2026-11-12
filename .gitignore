@@ -1,0 +1,21 @@
+# Secrets : ne jamais publier
+.env
+.env.*
+!.env.example
+
+# Données de contacts et listes (restent sur l'ordinateur)
+*.csv
+*.txt
+!test-50-societes.csv
+
+# Outils de tunnel et fichiers de partage
+bin/
+.tunnel*
+.ngrok*
+lien-partage.txt
+
+# Divers
+node_modules/
+.DS_Store
+.claude/
+*.log

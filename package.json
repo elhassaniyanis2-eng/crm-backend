@@ -1,0 +1,17 @@
+{
+  "name": "crm-verif-envoi",
+  "version": "1.0.0",
+  "description": "Vérification réseau (email MX/SMTP, téléphone) + envoi SMTP contrôlé pour prospection B2B conforme",
+  "type": "module",
+  "private": true,
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "libphonenumber-js": "^1.11.4",
+    "nodemailer": "^6.9.14"
+  }
+}

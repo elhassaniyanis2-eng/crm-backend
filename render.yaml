@@ -1,0 +1,40 @@
+# Hébergement sur Render (https://render.com) : New + > Blueprint > choisir ce dépôt.
+# Les valeurs marquées « sync: false » sont demandées par Render à la création : elles ne sont jamais dans le dépôt.
+services:
+  - type: web
+    name: crm-verif-envoi
+    runtime: node
+    plan: free
+    buildCommand: npm ci --omit=dev
+    startCommand: node server.js
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: HOSTED
+        value: "true"
+      - key: CRM_PASSWORD   # obligatoire : mot de passe demandé à l'ouverture
+        sync: false
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_SECURE
+        value: "false"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: SMTP_FROM
+        sync: false
+      - key: SENDER_IDENTITY
+        sync: false
+      - key: UNSUBSCRIBE
+        sync: false
+      - key: SEND_MAX_PER_MIN
+        value: "20"
+      - key: SMTP_PROBE
+        value: "false"
+      - key: PAPPERS_API_KEY
+        sync: false

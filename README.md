@@ -1,0 +1,71 @@
+# Vérification réseau + envoi SMTP — prospection B2B
+
+Outil local, complémentaire à l'interface web. Il tourne sur **ta** machine (sa page n'est pas dans un bac à sable), donc il peut faire de vrais appels réseau que l'artefact ne peut pas faire : vérifier les emails (MX/SMTP) et les téléphones, et envoyer via ton SMTP.
+
+## Installation
+
+Pré-requis : [Node.js](https://nodejs.org) 18+.
+
+```bash
+cd crm-backend
+npm install
+cp .env.example .env      # puis édite .env avec tes paramètres
+npm start
+```
+
+Ouvre ensuite http://localhost:3000
+
+## Configuration (`.env`)
+
+- **Vérification email** : `SMTP_PROBE=false` fait la validation syntaxe + MX (le domaine a-t-il un serveur mail). Passe à `true` pour une sonde SMTP réelle (plus poussée, mais souvent bloquée par Gmail/Outlook et peut ressembler à du probing — à utiliser avec parcimonie).
+- **Envoi** : renseigne `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` (ton compte d'envoi ou un service type Brevo/Mailjet).
+- **Conformité** : `SENDER_IDENTITY` et `UNSUBSCRIBE` sont **ajoutés automatiquement** au bas de chaque email — ne les laisse pas vides, c'est une obligation en prospection.
+- **Garde-fou** : `SEND_MAX_PER_MIN` limite le débit d'envoi.
+- **Pappers (facultatif)** : `PAPPERS_API_KEY` active le contrôle automatique sur Pappers (dirigeants, procédure collective, effectif — 1 crédit par société). Sans clé, l'outil utilise l'annuaire public de l'État et donne un lien Pappers à ouvrir.
+
+## Société, poste et lien email ↔ société
+
+Pour chaque contact vérifié, la fiche affiche :
+
+- **Société** : dirigeants déclarés et effectif, plus des liens directs **Pappers** et **societe.com** (societe.com n'a pas d'accès automatique gratuit : c'est un lien à ouvrir).
+- **Contact et poste** : ajoute des colonnes `contact` (ou `prénom` + `nom`) et `poste` dans ton fichier. Si la personne est un dirigeant déclaré, son poste officiel est affiché et comparé au poste indiqué. Sinon (salarié), des liens **LinkedIn** et **Google** permettent de vérifier le poste à la main — LinkedIn interdit la lecture automatique des profils.
+- **Email** : l'outil compare le domaine de l'adresse au nom de la société (« email de la société ✓ », « email ≠ société » ou messagerie grand public), et repère si `prenom.nom@…` correspond à un dirigeant.
+
+## Partage et mot de passe
+
+- **Mot de passe** : si `CRM_PASSWORD` est renseigné dans `.env`, l'outil demande une connexion avant d'afficher la page ou d'exécuter quoi que ce soit (vérification, envoi). Une connexion dure 12 heures ; relancer l'outil déconnecte tout le monde. Après 8 mots de passe faux, les tentatives sont bloquées un quart d'heure.
+- **Même réseau** : les personnes sur le même Wi-Fi ouvrent `http://<adresse-du-Mac>:3000`.
+- **Internet** : double-clique sur `Partager CRM.command`. Le lien ne fonctionne que tant que sa fenêtre reste ouverte et que le Mac est allumé. Il essaie dans l'ordre :
+  1. **ngrok** (si `NGROK_AUTHTOKEN` et `NGROK_DOMAIN` sont remplis dans `.env`) : adresse fixe, toujours la même.
+  2. **Cloudflare** : lien `https://….trycloudflare.com`, qui change à chaque lancement.
+  3. **Pinggy** (port 443) : lien `https://….free.pinggy.net`, recréé toutes les 60 minutes avec une nouvelle adresse.
+
+  Tant que le partage est ouvert, le Mac ne se met pas en veille tout seul ; rabattre l'écran d'un portable ou changer de réseau coupe le lien quelques instants, puis il revient à la même adresse. Si le CRM n'est pas lancé, `Partager CRM.command` le démarre lui-même.
+
+  Le lien en cours est écrit dans `lien-partage.txt`. Certains réseaux filtrés bloquent ngrok et Cloudflare : passe alors par le partage de connexion du téléphone. Ne partage jamais un lien sans mot de passe : n'importe qui pourrait envoyer des messages depuis ton compte.
+
+## Hébergement en ligne (lien disponible Mac éteint)
+
+Le dépôt contient `render.yaml` pour un hébergement sur [Render](https://render.com) :
+
+1. Publie ce dossier dans un dépôt GitHub **privé** (`.gitignore` exclut déjà `.env`, les fichiers de contacts et les outils de tunnel).
+2. Sur Render : **New + → Blueprint**, choisis le dépôt, puis saisis les valeurs demandées (`CRM_PASSWORD`, réglages SMTP, identité). Elles restent chez Render, jamais dans le dépôt.
+3. Render donne une adresse fixe `https://….onrender.com`.
+
+À savoir : sans `CRM_PASSWORD`, l'outil hébergé refuse de démarrer. L'offre gratuite met le service en veille après 15 minutes sans visite (le premier chargement prend alors environ une minute), efface `desinscrits.txt` à chaque redémarrage, et peut bloquer l'envoi d'emails par SMTP : dans ce cas la vérification fonctionne, mais l'envoi demande une offre payante ou reste à faire depuis le Mac.
+
+## Ce que l'outil fait / ne fait pas
+
+- ✅ Vérifie le format + l'existence du serveur mail (MX), option sonde SMTP.
+- ✅ Valide les téléphones (format, mobile/fixe) via libphonenumber.
+- ✅ Envoie un message **à la fois**, relu, avec identité + désinscription forcées.
+- ❌ Pas d'envoi de masse automatique à une liste : pour des séquences, utilise un outil d'emailing dédié (domaine séparé, SPF/DKIM/DMARC, warmup).
+
+## Aller plus loin
+
+- **Activité réelle d'un email** : brancher une API (NeverBounce, ZeroBounce) dans `verifyEmail()`.
+- **Activité réelle d'un téléphone** : brancher une API HLR (Twilio Lookup, HLR Lookups) à l'endroit indiqué dans `verifyPhone()`.
+
+## Conformité
+
+Prospection B2B uniquement, sur données licites, avec base légale (intérêt légitime), message pertinent au regard de la fonction du destinataire, et droit d'opposition respecté immédiatement. Garde une trace de la source de chaque contact.

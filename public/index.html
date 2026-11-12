@@ -1,0 +1,653 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Vérification réseau & envoi — CRM</title>
+<style>
+  :root{--bg:#f4f5f7;--panel:#fff;--ink:#0f172a;--ink-2:#334155;--muted:#64748b;--line:#e2e8f0;--line-2:#cbd5e1;--soft:#f8fafc;
+    --brand:#1d4ed8;--brand-2:#1e3a8a;--brand-soft:#eff4ff;--nav:#0b1220;
+    --ok:#047857;--ok-bg:#ecfdf5;--ok-line:#a7f3d0;--warn:#b45309;--warn-bg:#fffbeb;--warn-line:#fde68a;--bad:#b91c1c;--bad-bg:#fef2f2;--bad-line:#fecaca;
+    --shadow:0 1px 2px rgba(15,23,42,.04),0 1px 3px rgba(15,23,42,.05);}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased;}
+  /* --- barre du haut --- */
+  .hero{background:var(--nav);color:#fff;padding:0 24px;border-bottom:1px solid #1e293b;position:sticky;top:0;z-index:20;}
+  .hero-in{max-width:1040px;margin:0 auto;display:flex;gap:12px;align-items:center;height:60px;}
+  .logo{width:32px;height:32px;border-radius:8px;background:var(--brand);display:grid;place-items:center;flex:none;}
+  .logo svg{width:18px;height:18px;}
+  .logout{margin-left:auto;color:#cbd5e1;font-size:12.5px;font-weight:600;text-decoration:none;border:1px solid #334155;border-radius:6px;padding:5px 10px;white-space:nowrap;} .logout:hover{color:#fff;border-color:#64748b;}
+  .hero-in>div:nth-child(2){display:flex;align-items:baseline;gap:14px;min-width:0;}
+  h1{font-size:15px;font-weight:650;margin:0;letter-spacing:-.01em;white-space:nowrap;}
+  .hero p{margin:0;color:#94a3b8;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .wrap{max-width:1040px;margin:0 auto;padding:8px 24px 72px;}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:24px;margin-top:20px;box-shadow:var(--shadow);scroll-margin-top:76px;}
+  h2{font-size:15px;font-weight:650;margin:0 0 18px;display:flex;align-items:center;gap:10px;letter-spacing:-.01em;}
+  .step{width:24px;height:24px;border-radius:6px;background:var(--ink);color:#fff;display:grid;place-items:center;font-size:12px;font-weight:650;flex:none;font-variant-numeric:tabular-nums;}
+  .count{margin-left:auto;font-size:12px;font-weight:600;color:var(--muted);background:var(--soft);border:1px solid var(--line);border-radius:6px;padding:3px 10px;font-variant-numeric:tabular-nums;}
+  textarea,input,select{width:100%;border:1px solid var(--line-2);border-radius:8px;padding:9px 12px;font-size:14px;font-family:inherit;background:#fff;color:var(--ink);transition:border-color .15s,box-shadow .15s;}
+  textarea::placeholder,input::placeholder{color:#94a3b8;}
+  textarea:focus,input:focus,select:focus{outline:none;border-color:var(--brand);box-shadow:0 0 0 3px rgba(29,78,216,.14);}
+  textarea{min-height:96px;font-family:ui-monospace,"SF Mono",Menlo,monospace;font-size:12.5px;resize:vertical;}
+  select{appearance:none;-webkit-appearance:none;padding-right:34px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%2364748b' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 12px center;}
+  .btn{background:var(--brand);color:#fff;border:1px solid var(--brand);border-radius:8px;padding:9px 16px;font-size:13.5px;font-weight:600;font-family:inherit;cursor:pointer;transition:background .15s,border-color .15s,box-shadow .15s;box-shadow:0 1px 2px rgba(15,23,42,.08);white-space:nowrap;}
+  .btn:hover{background:var(--brand-2);border-color:var(--brand-2);} .btn:active{transform:translateY(1px);}
+  .btn:focus-visible,.chipf:focus-visible,.seg button:focus-visible,.lk:focus-visible,.chev:focus-visible{outline:2px solid var(--brand);outline-offset:2px;}
+  .btn.ghost{background:#fff;color:var(--ink-2);border-color:var(--line-2);box-shadow:0 1px 2px rgba(15,23,42,.04);} .btn.ghost:hover{background:var(--soft);border-color:#94a3b8;color:var(--ink);}
+  .btn.small{padding:5px 11px;font-size:12.5px;border-radius:6px;}
+  .btn:disabled{opacity:.5;cursor:not-allowed;}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:14px;}
+  .maprow{display:grid;grid-template-columns:120px 1fr;gap:12px;align-items:center;margin-bottom:12px;}
+  .maprow label{color:var(--ink-2);font-weight:600;font-size:13px;}
+  #mapBox{margin-top:16px;}
+  .tablewrap{overflow:auto;border:1px solid var(--line);border-radius:10px;}
+  table{border-collapse:collapse;width:100%;font-size:13px;}
+  th,td{text-align:left;padding:10px 14px;border-bottom:1px solid var(--line);white-space:nowrap;}
+  tbody tr:last-child td{border-bottom:none;} tbody tr:hover{background:var(--soft);}
+  th{background:var(--soft);color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.05em;font-weight:650;}
+  .badge{display:inline-flex;align-items:center;gap:6px;padding:2px 8px;border-radius:6px;font-size:11.5px;font-weight:600;border:1px solid transparent;line-height:1.6;}
+  .badge:before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;flex:none;}
+  .b-ok{background:var(--ok-bg);color:var(--ok);border-color:var(--ok-line);} .b-warn{background:var(--warn-bg);color:var(--warn);border-color:var(--warn-line);} .b-bad{background:var(--bad-bg);color:var(--bad);border-color:var(--bad-line);} .b-wait{background:var(--soft);color:var(--muted);border-color:var(--line);}
+  .hidden{display:none!important;} .muted{color:var(--muted);} .hint{font-size:12.5px;color:var(--muted);margin:10px 0 8px;}
+  .pill{font-family:ui-monospace,"SF Mono",Menlo,monospace;font-size:12px;}
+  .wraptext{white-space:normal;max-width:280px;}
+  .cowrap{white-space:normal;min-width:230px;max-width:320px;font-size:12.5px;line-height:1.5;}
+  td{vertical-align:top;}
+  #sendMsg{font-size:13px;}
+  code{background:var(--soft);border:1px solid var(--line);border-radius:4px;padding:1px 5px;font-size:12px;font-family:ui-monospace,"SF Mono",Menlo,monospace;}
+  /* --- zone de dépôt --- */
+  .drop{border:1.5px dashed var(--line-2);border-radius:10px;padding:28px 16px;text-align:center;cursor:pointer;background:var(--soft);transition:border-color .15s,background .15s;color:var(--ink-2);}
+  .drop:hover,.drop.over{border-color:var(--brand);background:var(--brand-soft);}
+  .drop .big{line-height:1;margin-bottom:10px;color:var(--muted);} .drop .big svg{width:28px;height:28px;} .drop b{color:var(--brand);font-weight:600;} .drop small{display:block;color:var(--muted);margin-top:4px;font-size:12.5px;}
+  .or{display:flex;align-items:center;gap:12px;color:var(--muted);font-size:12px;margin:18px 0 12px;text-transform:uppercase;letter-spacing:.05em;font-weight:600;} .or:before,.or:after{content:"";flex:1;height:1px;background:var(--line);}
+  .banner{margin-top:14px;padding:10px 14px;border-radius:8px;background:var(--ok-bg);border:1px solid var(--ok-line);color:var(--ok);font-weight:600;font-size:13px;display:flex;gap:8px;align-items:center;}
+  details.adv{margin-top:14px;border:1px solid var(--line);border-radius:10px;padding:0 14px;}
+  details.adv summary{cursor:pointer;padding:11px 0;font-weight:600;font-size:13px;color:var(--ink-2);list-style:none;display:flex;align-items:center;gap:8px;}
+  details.adv summary::-webkit-details-marker{display:none;} details.adv summary:before{content:"▸";color:var(--muted);transition:transform .15s;} details.adv[open] summary:before{transform:rotate(90deg);}
+  details.adv .in{padding:4px 0 8px;}
+  /* --- barre d'outils de la liste --- */
+  .toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px;}
+  .toolbar .grow{flex:1;min-width:160px;}
+  .chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px;}
+  .chipf{border:1px solid var(--line-2);background:#fff;border-radius:6px;padding:5px 10px;font-size:12.5px;font-weight:600;font-family:inherit;color:var(--ink-2);cursor:pointer;display:flex;gap:7px;align-items:center;}
+  .chipf b{background:var(--soft);border:1px solid var(--line);border-radius:4px;padding:0 6px;font-size:11.5px;color:var(--ink);font-variant-numeric:tabular-nums;}
+  .chipf:hover{border-color:#94a3b8;} .chipf.on{background:var(--ink);border-color:var(--ink);color:#fff;} .chipf.on b{background:rgba(255,255,255,.16);border-color:transparent;color:#fff;}
+  .dot{width:7px;height:7px;border-radius:50%;display:inline-block;}
+  .d-ok{background:#10b981;} .d-warn{background:#f59e0b;} .d-bad{background:#ef4444;} .d-wait{background:#94a3b8;}
+  .progress{height:4px;background:var(--line);border-radius:99px;overflow:hidden;margin:0 0 6px;} .progress i{display:block;height:100%;width:0;background:var(--brand);transition:width .25s;}
+  #prog{font-size:12.5px;color:var(--muted);margin-bottom:12px;}
+  /* --- fiches contact --- */
+  .item{border:1px solid var(--line);border-left:3px solid #94a3b8;border-radius:10px;margin-bottom:8px;background:#fff;transition:box-shadow .15s,border-color .15s;}
+  .item:hover{box-shadow:0 2px 8px -2px rgba(15,23,42,.1);}
+  .item.s-ok{border-left-color:#10b981;} .item.s-warn{border-left-color:#f59e0b;} .item.s-bad{border-left-color:#ef4444;}
+  .item-main{display:flex;gap:12px;align-items:center;padding:12px 14px;cursor:pointer;flex-wrap:wrap;}
+  .who{flex:1 1 220px;min-width:0;} .who .name{font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .who .sub{color:var(--muted);font-size:12.5px;margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .tags{display:flex;gap:6px;flex-wrap:wrap;} .tags .badge{white-space:nowrap;}
+  .acts{display:flex;gap:6px;align-items:center;margin-left:auto;}
+  .chev{border:none;background:none;cursor:pointer;color:var(--muted);font-size:13px;padding:6px 8px;border-radius:6px;transition:transform .15s;} .chev:hover{background:var(--soft);} .item.open .chev{transform:rotate(180deg);}
+  .item-more{display:none;border-top:1px solid var(--line);padding:16px;background:var(--soft);border-radius:0 0 10px 0;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:20px;}
+  .item.open .item-more{display:grid;animation:fin .16s ease-out;} @keyframes fin{from{opacity:0;transform:translateY(-4px)}}
+  .item{content-visibility:auto;contain-intrinsic-size:auto 64px;}
+  .progress i{will-change:width;}
+  @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;}}
+  .blk h4{margin:0 0 8px;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:650;} .blk div{font-size:13px;line-height:1.6;color:var(--ink-2);} .blk .k{color:var(--muted);}
+  .links{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;}
+  .lk{display:inline-block;border:1px solid var(--line-2);background:#fff;border-radius:6px;padding:3px 9px;font-size:12px;font-weight:600;color:var(--brand);text-decoration:none;} .lk:hover{border-color:var(--brand);background:var(--brand-soft);}
+  .spin{width:14px;height:14px;border:2px solid var(--line-2);border-top-color:var(--brand);border-radius:50%;display:inline-block;animation:sp .7s linear infinite;vertical-align:-2px;} @keyframes sp{to{transform:rotate(360deg)}}
+  .empty{padding:28px;text-align:center;color:var(--muted);border:1px dashed var(--line-2);border-radius:10px;}
+  /* --- envoi --- */
+  .recap{margin:-4px 0 12px 132px;font-size:12.5px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;color:var(--muted);}
+  .counter{font-size:12px;color:var(--muted);margin-left:auto;font-variant-numeric:tabular-nums;}
+  .seg{display:inline-flex;background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:3px;margin-bottom:18px;}
+  .seg button{border:none;background:none;padding:7px 14px;border-radius:6px;font-size:13px;font-weight:600;font-family:inherit;color:var(--muted);cursor:pointer;}
+  .seg button.on{background:#fff;color:var(--ink);box-shadow:0 1px 2px rgba(15,23,42,.12);}
+  .autoinfo{border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-bottom:12px;background:var(--soft);font-size:13.5px;line-height:1.6;}
+  .autoinfo .n{font-size:22px;font-weight:700;color:var(--ink);font-variant-numeric:tabular-nums;} .autoinfo ul{margin:6px 0 0;padding-left:18px;color:var(--muted);font-size:12.5px;}
+  .check{display:flex;gap:8px;align-items:center;font-size:13.5px;margin:0 0 12px;cursor:pointer;} .check input{width:auto;accent-color:var(--brand);}
+  .warnbox{border-radius:8px;padding:10px 14px;background:var(--warn-bg);border:1px solid var(--warn-line);color:var(--warn);font-size:13px;font-weight:600;margin-bottom:12px;}
+  .preview{border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:0 0 12px 132px;font-size:13px;background:var(--soft);white-space:pre-wrap;}
+  .preview .k{color:var(--muted);font-size:11px;font-weight:650;text-transform:uppercase;letter-spacing:.05em;display:block;margin-bottom:4px;white-space:normal;}
+  @media(max-width:600px){.preview{margin-left:0;}}
+  /* --- notifications --- */
+  #toasts{position:fixed;right:18px;bottom:18px;display:flex;flex-direction:column;gap:8px;z-index:50;max-width:min(380px,calc(100vw - 36px));}
+  .toast{background:var(--nav);color:#fff;padding:11px 14px;border-radius:8px;font-size:13px;box-shadow:0 10px 30px -10px rgba(0,0,0,.4);animation:tin .2s ease-out;border-left:3px solid #94a3b8;}
+  .toast.ok{border-left-color:#10b981;} .toast.bad{border-left-color:#ef4444;} @keyframes tin{from{opacity:0;transform:translateY(8px)}}
+  @media(max-width:600px){.recap{margin-left:0;}.acts{margin-left:0;width:100%;}}
+  @media(max-width:600px){.maprow{grid-template-columns:1fr;gap:5px;}.card{padding:16px;}.hero p{display:none;}.wrap{padding:0 14px 60px;}.hero{padding:0 14px;}}
+</style>
+</head>
+<body>
+<div class="hero"><div class="hero-in">
+  <div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></div>
+  <div>
+    <h1>CRM · Vérification &amp; envoi</h1>
+    <p>Contrôle des sociétés, contacts, emails et téléphones, puis envoi des messages.</p>
+  </div>
+  <a class="logout hidden" id="logout" href="/logout">Déconnexion</a>
+</div></div>
+
+<div class="wrap">
+  <div class="warnbox hidden" id="offline" style="margin:20px 0 0">Cette page est un simple aperçu du fichier : la vérification et l'envoi ne peuvent pas fonctionner ici. Ouvre le CRM à l'adresse <a href="http://localhost:3000">http://localhost:3000</a> (ou double-clique sur « Lancer CRM.command »).</div>
+  <section class="card">
+    <h2><span class="step">1</span>Importer tes contacts</h2>
+    <input type="file" id="file" accept=".csv,.txt,.tsv" class="hidden">
+    <div class="drop" id="drop" role="button" tabindex="0">
+      <div class="big"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m0 0l-4 4m4-4l4 4M4 16v3a1 1 0 001 1h14a1 1 0 001-1v-3"/></svg></div>
+      <div><b>Clique pour choisir un fichier</b> ou glisse-le ici</div>
+      <small>CSV, TXT ou TSV — les colonnes peuvent être dans n'importe quel ordre, avec ou sans en-têtes</small>
+    </div>
+    <div class="or">ou colle tes données</div>
+    <textarea id="paste" placeholder="Acme;contact@acme.fr;06 12 34 56 78&#10;info@beta.fr;Beta SARL&#10;…"></textarea>
+    <div class="row">
+      <button class="btn" id="load">Charger ces données</button>
+      <button class="btn ghost hidden" id="reset">Tout effacer</button>
+    </div>
+    <div class="banner hidden" id="vStatus"></div>
+    <details class="adv hidden" id="mapBox">
+      <summary>Réglages (colonnes et pays)</summary>
+      <div class="in">
+        <p class="hint" style="margin-top:0">Par défaut, l'email, le téléphone et l'entreprise sont reconnus automatiquement par leur contenu. Pour contrôler le poste d'une personne, ajoute des colonnes avec les en-têtes <code>contact</code> (ou <code>prénom</code> + <code>nom</code>) et <code>poste</code>. Force une colonne seulement si la détection se trompe.</p>
+        <div class="maprow"><label>Email</label><select id="cEmail"></select></div>
+        <div class="maprow"><label>Téléphone</label><select id="cPhone"></select></div>
+        <div class="maprow"><label>Entreprise</label><select id="cCompany"></select></div>
+        <div class="maprow"><label>Pays tél.</label><input id="country" value="FR" maxlength="2" style="max-width:80px"></div>
+      </div>
+    </details>
+  </section>
+
+  <section class="card hidden" id="todoCard">
+    <h2><span class="step">2</span>Vérifier<span class="count" id="todoCount"></span></h2>
+    <div class="toolbar">
+      <button class="btn" id="verify">Vérifier tout</button>
+      <button class="btn ghost hidden" id="stop">Arrêter</button>
+      <input class="grow" id="search" type="search" placeholder="Rechercher une entreprise, un email, un numéro…">
+      <button class="btn ghost" id="export">Exporter en CSV</button>
+    </div>
+    <div id="progBox" class="hidden"><div class="progress"><i id="bar"></i></div><div id="prog"></div></div>
+    <div class="chips" id="filters"></div>
+    <div id="todo"></div>
+  </section>
+
+  <section class="card hidden" id="sendCard">
+    <h2><span class="step">3</span>Envoyer un message</h2>
+    <div class="seg" id="mode"><button data-m="one" class="on">Un contact</button><button data-m="auto">Envoi automatique</button></div>
+    <div id="oneBox">
+      <div class="maprow"><label>Destinataire</label><select id="to"></select></div>
+      <div class="recap hidden" id="recap"></div>
+    </div>
+    <div id="autoBox" class="hidden">
+      <div class="warnbox hidden" id="autoWarn"></div>
+      <div class="autoinfo" id="autoInfo"></div>
+      <label class="check"><input type="checkbox" id="incWarn"> Inclure aussi les contacts « à contrôler » (société à confirmer)</label>
+      <div class="maprow"><label>Rythme</label><select id="delay">
+        <option value="20">1 message toutes les 20 secondes</option>
+        <option value="30" selected>1 message toutes les 30 secondes</option>
+        <option value="60">1 message par minute</option>
+        <option value="120">1 message toutes les 2 minutes</option>
+      </select></div>
+    </div>
+    <div class="maprow"><label>Objet</label><input id="subject" placeholder="Objet du message"></div>
+    <div class="maprow" style="align-items:start"><label>Message</label><textarea id="body" style="font-family:inherit;font-size:14px;min-height:150px" placeholder="Ton message…"></textarea></div>
+    <div class="preview hidden" id="autoPreview"></div>
+    <p class="hint">Ton identité et la mention de désinscription sont ajoutées automatiquement en bas du message. Écris <code>{entreprise}</code> dans l'objet ou le message pour y mettre le nom de la société de chaque contact.</p>
+    <div id="autoProg" class="hidden"><div class="progress"><i id="autoBar"></i></div></div>
+    <div class="row"><button class="btn" id="send">Envoyer</button><button class="btn hidden" id="autoStart">Lancer l'envoi automatique</button><button class="btn ghost hidden" id="autoStop">Arrêter</button><span id="sendMsg" class="muted"></span><span class="counter" id="counter"></span></div>
+  </section>
+
+  <section class="card hidden" id="logCard">
+    <h2><span class="step">4</span>Suivi des envois<span class="count" id="logCount"></span></h2>
+    <div class="tablewrap"><table id="log"><thead><tr><th>Heure</th><th>Destinataire</th><th>Objet</th><th>Statut</th><th>Détail</th><th></th></tr></thead><tbody></tbody></table></div>
+    <div class="row"><button class="btn ghost small" id="logClear">Effacer le suivi</button><span class="hint" style="margin:0">Quelqu'un répond STOP ? Clique sur « Désinscrire » sur sa ligne : plus aucun envoi ne partira vers cette adresse.</span></div>
+  </section>
+</div>
+<div id="toasts"></div>
+
+<script>
+const $=id=>document.getElementById(id);
+let HEADERS=[],DATA=[],ROWS=[];
+function detectDelim(t){const h=t.split(/\r?\n/)[0]||"";const n=c=>h.split(c).length-1;
+  if(n("\t")>n(";")&&n("\t")>n(","))return "\t";return n(";")>n(",")?";":",";}
+function parseCSV(t){t=t.replace(/^﻿/,"");const d=detectDelim(t);const rows=[];let row=[],f="",i=0,q=false;
+  while(i<t.length){const c=t[i];
+    if(q){if(c==='"'){if(t[i+1]==='"'){f+='"';i+=2;continue;}q=false;i++;continue;}f+=c;i++;continue;}
+    if(c==='"'){q=true;i++;continue;} if(c===d){row.push(f);f="";i++;continue;}
+    if(c==='\n'){row.push(f);rows.push(row);row=[];f="";i++;continue;} if(c==='\r'){i++;continue;} f+=c;i++;}
+  if(f.length||row.length){row.push(f);rows.push(row);} return rows.filter(r=>r.some(x=>x.trim()!==""));}
+
+function toast(msg,kind){const d=document.createElement("div");d.className="toast "+(kind||"");d.textContent=msg;$("toasts").appendChild(d);setTimeout(()=>d.remove(),kind==="bad"?7000:4000);}
+function readFile(f){if(!f)return;const r=new FileReader();r.onload=()=>{$("paste").value="";ingest(r.result,f.name);};r.onerror=()=>toast("Impossible de lire ce fichier.","bad");r.readAsText(f,"utf-8");}
+$("drop").onclick=()=>$("file").click();
+$("drop").onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();$("file").click();}};
+$("file").onchange=e=>{readFile(e.target.files[0]);e.target.value="";};
+["dragenter","dragover"].forEach(ev=>$("drop").addEventListener(ev,e=>{e.preventDefault();$("drop").classList.add("over");}));
+["dragleave","drop"].forEach(ev=>$("drop").addEventListener(ev,e=>{e.preventDefault();$("drop").classList.remove("over");}));
+$("drop").addEventListener("drop",e=>readFile(e.dataTransfer.files[0]));
+$("load").onclick=()=>{const t=$("paste").value.trim();if(t)ingest(t);else{toast("Colle d'abord des données, ou choisis un fichier.","bad");$("paste").focus();}};
+$("reset").onclick=()=>{if(BUSY)return;CELLS=[];ROWS=[];OPEN.clear();FILTER="all";$("search").value="";$("paste").value="";
+  ["vStatus","mapBox","reset","progBox"].forEach(id=>$(id).classList.add("hidden"));render();};
+const MAIL_RE=/^[^\s@;,<>]+@[^\s@;,<>]+\.[A-Za-z]{2,}$/;
+const isMail=x=>MAIL_RE.test((x||"").trim());
+
+// ---------- Détection automatique (par le contenu, quel que soit l'ordre) ----------
+const MAIL_IN=/[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}/g;
+const PHONE_IN=/(?:\+|00)?\(?\d(?:[\s.\-()]*\d){7,14}/g;
+const H_COMPANY=["entreprise","societe","société","company","raison","organisation","nom","name"];
+const H_STRONG=["entreprise","societe","société","company","raison","organisation"];
+let PERSON_COLS=[],TITLE_COL=-1; // colonnes « contact / prénom / nom » et « poste / fonction », si le fichier a des en-têtes
+const H_ANY=[...H_COMPANY,"poste","fonction","email","mail","courriel","tel","phone","mobile","portable","contact","adresse","ville","site"];
+const hasMailOrPhone=c=>{const t=String(c||"");return (t.match(MAIL_IN)||[]).length>0||(t.replace(MAIL_IN," ").match(PHONE_IN)||[]).length>0;};
+// Analyse une ligne : renvoie tous les emails, tous les numéros et les textes restants (candidats « entreprise »).
+function scan(cells){
+  const emails=[],phones=[],texts=[];let siren="";
+  cells.forEach((c,idx)=>{
+    let t=String(c||"");
+    // Une case faite uniquement de 9 chiffres (SIREN) ou 14 chiffres (SIRET) = numéro d'entreprise, pas un téléphone
+    const dg=t.replace(/[\s.]/g,"");
+    const sirenCol=/sire[nt]/i.test(HEADERS[idx]||""); // colonne nommée « siren » / « siret »
+    if(/^\d+$/.test(dg)&&(dg.length===14||(dg.length===9&&(dg[0]!=="0"||sirenCol)))){if(!siren)siren=dg;return;}
+    (t.match(MAIL_IN)||[]).forEach(m=>emails.push(m));t=t.replace(MAIL_IN," ");
+    (t.match(PHONE_IN)||[]).forEach(m=>phones.push(m.trim()));t=t.replace(PHONE_IN," ");
+    t=t.replace(/[<>()\[\]"]/g," ").replace(/\s+/g," ").replace(/^[\s\-–—:|\/.,]+|[\s\-–—:|\/.,]+$/g,"");
+    if(/[A-Za-zÀ-ÿ]/.test(t)&&t.length>=2)texts.push({idx,t});
+  });
+  phones.sort((x,y)=>(/^(\+|0)/.test(y)?1:0)-(/^(\+|0)/.test(x)?1:0)); // un vrai numéro commence en général par + ou 0
+  return {emails,phones,texts,siren};
+}
+let CELLS=[],COMPANY_COL=-1;
+function ingest(t,fileName){
+  // Liste brute d'emails séparés par des espaces / retours à la ligne (sans ; , ni tabulation)
+  if(!/[;,\t]/.test(t)&&t.split(/\s+/).filter(Boolean).every(isMail))t=t.split(/\s+/).filter(Boolean).join("\n");
+  let rows=parseCSV(t);if(!rows.length){toast("Aucune donnée trouvée.","bad");return;}
+  // La 1re ligne n'est un en-tête que si elle ne contient ni email ni numéro, et ressemble à des noms de colonnes.
+  const first=rows[0],n=Math.max(...rows.map(r=>r.length));
+  const isHeader=!first.some(hasMailOrPhone)&&first.some(c=>H_ANY.some(w=>c.toLowerCase().includes(w)));
+  HEADERS=Array.from({length:n},(_,i)=>(isHeader&&(first[i]||"").trim())||("Colonne "+(i+1)));
+  if(isHeader)rows=rows.slice(1);
+  // Une ligne qui ne contient que plusieurs emails (ex. « a@x.fr, b@y.fr ») devient une ligne par email.
+  rows=rows.flatMap(r=>{const d=scan(r);return d.emails.length>1&&!d.phones.length&&!d.texts.length?d.emails.map(e=>[e]):[r];});
+  if(!rows.length){toast("Aucune ligne de données trouvée.","bad");return;}
+  CELLS=rows.map(r=>HEADERS.map((_,i)=>(r[i]||"").trim()));
+  // Colonnes reconnues par leur en-tête : entreprise, personne (prénom / nom / contact) et poste.
+  const hl=HEADERS.map(h=>isHeader?h.toLowerCase():""),noCoord=h=>!/mail|tel|phone/.test(h);
+  const strong=hl.findIndex(h=>H_STRONG.some(w=>h.includes(w))&&noCoord(h));
+  const fi=hl.findIndex(h=>/pr[ée]nom|first/.test(h));
+  const la=hl.findIndex((h,i)=>i!==strong&&i!==fi&&noCoord(h)&&(/contact|interlocuteur|dirigeant|personne|responsable/.test(h)||((strong>-1||fi>-1)&&/^(nom|name)\b|last|famille/.test(h))));
+  PERSON_COLS=[fi,la].filter(i=>i>-1);
+  TITLE_COL=hl.findIndex(h=>/poste|fonction|titre|job|qualit/.test(h));
+  COMPANY_COL=strong>-1?strong:hl.findIndex((h,i)=>!PERSON_COLS.includes(i)&&i!==TITLE_COL&&H_COMPANY.some(w=>h.includes(w))&&noCoord(h));
+  const opt='<option value="auto">Auto — reconnu par le contenu</option><option value="">Ignorer</option>'+HEADERS.map((h,i)=>`<option value="${i}">${esc(h)}</option>`).join("");
+  ["cEmail","cPhone","cCompany"].forEach(id=>{$(id).innerHTML=opt;$(id).value="auto";});
+  OPEN.clear();FILTER="all";$("search").value="";SRC=fileName||"";
+  ["mapBox","reset","vStatus"].forEach(id=>$(id).classList.remove("hidden"));$("progBox").classList.add("hidden");
+  preview();toast(ROWS.length+" contact"+(ROWS.length>1?"s":"")+" chargé"+(ROWS.length>1?"s":"")+".","ok");
+  $("todoCard").scrollIntoView({behavior:"smooth",block:"start"});}
+// Chargement : chaque ligne est analysée, puis toutes arrivent dans la liste.
+function preview(){
+  const cE=$("cEmail").value,cP=$("cPhone").value,cC=$("cCompany").value;
+  const pick=(sel,cells,auto)=>sel==="auto"?auto:sel===""?"":cells[+sel]||"";
+  ROWS=CELLS.map((cells,i)=>{
+    const d=scan(cells);
+    // Les colonnes « personne » et « poste » ne sont pas des candidats pour le nom d'entreprise.
+    const texts=d.texts.filter(x=>!PERSON_COLS.includes(x.idx)&&x.idx!==TITLE_COL);
+    const own=k=>(d.texts.find(x=>x.idx===k)||{t:""}).t;
+    const hinted=texts.find(x=>x.idx===COMPANY_COL);
+    const chosen=pick(cC,cells,(hinted||texts[0]||{t:""}).t);
+    return {i,email:null,phone:null,co:null,done:false,rawSiren:cC===""?"":d.siren,
+      hint:texts.map(x=>x.t).filter(t=>t!==chosen).join(" "),
+      rawEmail:pick(cE,cells,d.emails[0]||""),
+      rawPhone:pick(cP,cells,d.phones[0]||""),
+      person:PERSON_COLS.map(own).filter(Boolean).join(" "),
+      title:TITLE_COL>-1?own(TITLE_COL):"",
+      company:chosen};
+  });
+  const nb=k=>ROWS.filter(x=>x[k]).length,pl=(n,w)=>n+" "+w+(n>1?"s":"");
+  render();$("vStatus").textContent="✓ "+(SRC?SRC+" — ":"")+pl(ROWS.length,"contact")+" : "+pl(nb("rawEmail"),"email")+", "+pl(nb("rawPhone"),"téléphone")+", "+pl(nb("company"),"entreprise")+(nb("rawSiren")?", "+pl(nb("rawSiren"),"SIREN"):"")+(nb("person")?", "+pl(nb("person"),"nom")+" de personne":"")+(nb("title")?", "+pl(nb("title"),"poste"):"")+" reconnus.";
+}
+["cEmail","cPhone","cCompany"].forEach(id=>$(id).onchange=preview);
+
+// ---------- Vérification : ligne par ligne, avec progression ----------
+let BUSY=false,STOP=false,SRC="",FILTER="all";const OPEN=new Set();
+const post=async(url,body)=>{const r=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});if(r.status===401){location.href="/login";throw new Error("session expirée");}if(!r.ok)throw new Error("erreur "+r.status);return (await r.json()).results||[];};
+async function verifyOne(x){
+  const cE=$("cEmail").value,cP=$("cPhone").value,cC=$("cCompany").value,country=($("country").value||"FR").toUpperCase();
+  const [cv,ev,pv]=await Promise.all([
+    cC&&(x.company||x.rawSiren)?post("/api/verify-company",{companies:[{name:x.company,siren:x.rawSiren,hint:x.hint,email:cE?x.rawEmail:"",person:x.person,title:x.title}]}):[],
+    cE&&x.rawEmail?post("/api/verify-email",{emails:[x.rawEmail]}):[],
+    cP&&x.rawPhone?post("/api/verify-phone",{phones:[x.rawPhone],country}):[]]);
+  x.co=cC&&(x.company||x.rawSiren)?(cv[0]||{status:"à confirmer",reason:"pas de réponse du serveur"}):null;
+  x.email=cE&&x.rawEmail?(ev[0]||{email:x.rawEmail,status:"à vérifier",reason:"pas de réponse du serveur"}):null;
+  x.phone=cP&&x.rawPhone?(pv[0]||{phone:x.rawPhone,status:"à vérifier",reason:""}):null;
+  x.done=true;
+}
+// Page ouverte comme fichier (aperçu) et non via le serveur : aucun appel au serveur n'est possible.
+const OFFLINE=!/^https?:$/.test(location.protocol);
+if(OFFLINE)$("offline").classList.remove("hidden");
+const PARALLEL=5; // contacts vérifiés en même temps
+async function verifyRows(list){
+  if(OFFLINE){toast("La vérification ne marche pas dans cet aperçu : ouvre http://localhost:3000","bad");$("offline").scrollIntoView({behavior:"smooth",block:"center"});return;}
+  if(BUSY||!list.length)return;
+  BUSY=true;STOP=false;let n=0,err="";
+  const many=list.length>1;
+  if(many){$("progBox").classList.remove("hidden");$("bar").style.width="0";$("prog").textContent="Vérification… 0 / "+list.length;}
+  render();
+  // Plusieurs contacts vérifiés en même temps ; le serveur régule lui-même le débit vers l'annuaire.
+  const queue=[...list];
+  const worker=async()=>{
+    while(queue.length&&!STOP&&!err){
+      const x=queue.shift();
+      x.busy=true;paintRow(x);
+      try{await verifyOne(x);}catch(e){err=err||e.message;x.busy=false;paintRow(x);return;}
+      x.busy=false;n++;paintRow(x);
+      if(many){$("bar").style.width=Math.round(n/list.length*100)+"%";$("prog").textContent="Vérification… "+n+" / "+list.length;}
+    }
+  };
+  await Promise.all(Array.from({length:Math.min(PARALLEL,list.length)},worker));
+  BUSY=false;render();
+  const left=ROWS.filter(x=>!x.done).length;
+  if(many)$("prog").textContent=err?("Interrompu : "+err):STOP?("Arrêté — "+n+" vérifié"+(n>1?"s":"")+", "+left+" restant"+(left>1?"s":"")+"."):"Terminé — "+n+" contact"+(n>1?"s":"")+" vérifié"+(n>1?"s":"")+".";
+  if(err)toast("Vérification interrompue : "+err+". Le serveur est-il toujours lancé ?","bad");
+  else if(many&&!STOP){const c=counts();toast("Vérification terminée : "+c.ok+" OK, "+c.warn+" à contrôler, "+c.bad+" problème"+(c.bad>1?"s":"")+".","ok");}
+}
+$("verify").onclick=()=>verifyRows(ROWS.filter(x=>!x.done));
+$("stop").onclick=()=>{STOP=true;$("stop").disabled=true;};
+
+// ---------- État d'un contact ----------
+// ok = tout est bon · warn = à contrôler · bad = problème · wait = pas encore vérifié
+function state(x){
+  if(!x.done)return "wait";
+  if((x.email&&x.email.status==="invalide")||(x.phone&&x.phone.status==="invalide")||(x.co&&(x.co.status==="fermée"||x.co.status==="introuvable")))return "bad";
+  if(x.co&&x.co.status==="à confirmer")return "warn";
+  return "ok";
+}
+function counts(){const c={all:ROWS.length,ok:0,warn:0,bad:0,wait:0};ROWS.forEach(x=>c[state(x)]++);return c;}
+const B=(cls,txt)=>`<span class="badge ${cls}">${txt}</span>`;
+function tags(x){
+  const t=[];
+  if(x.company||x.rawSiren){
+    if(!x.done)t.push(B("b-wait","Société"));
+    else if(x.co){const s=x.co.status;t.push(B(s==="active"?"b-ok":s==="à confirmer"?"b-warn":"b-bad","Société "+s));}
+  }
+  if(x.rawEmail){
+    if(!x.done)t.push(B("b-wait","Email"));
+    else if(x.email)t.push(x.email.status==="invalide"?B("b-bad","Email invalide"):B("b-ok","Email vérifié"));
+  }
+  if(x.rawPhone){
+    if(!x.done)t.push(B("b-wait","Téléphone"));
+    else if(x.phone)t.push(x.phone.status==="invalide"?B("b-bad","Tél. invalide"):B("b-ok","Tél. vérifié"));
+  }
+  const ct=x.done&&x.co&&x.co.contact,ml=x.done&&x.co&&x.co.mailLink;
+  if(ct&&ct.role)t.push(B(ct.match==="sure"?"b-ok":"b-warn",esc(ct.role)+(ct.match==="sure"?"":" (à confirmer)")));
+  else if(ct&&ct.match==="none")t.push(B("b-wait","Poste à vérifier"));
+  if(ml&&ml.kind==="ok")t.push(B("b-ok","Email de la société"));
+  else if(ml&&ml.kind==="diff")t.push(B("b-warn","Email ≠ société"));
+  return t.join("");
+}
+const kv=(k,v)=>v?`<span class="k">${k}</span> ${esc(v)}<br>`:"";
+const cap=s=>s?s.charAt(0).toUpperCase()+s.slice(1):"";
+const lk=(u,t)=>`<a class="lk" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${t} ↗</a>`;
+// Liens de recherche LinkedIn : la personne (si on connaît son nom) ou, à défaut, la société.
+function linkedin(x){
+  const ct=x.co&&x.co.contact,who=x.person||(ct&&ct.role&&ct.name)||"",co=x.company||(x.co&&x.co.official)||"";
+  if(!who&&!co)return "";
+  const q=encodeURIComponent((who+" "+co).trim());
+  return who?lk("https://www.linkedin.com/search/results/people/?keywords="+q,"LinkedIn")+lk("https://www.google.com/search?q="+encodeURIComponent('site:linkedin.com/in "'+who+'"'+(co?' "'+co+'"':"")),"Google")
+    :lk("https://www.linkedin.com/search/results/companies/?keywords="+q,"LinkedIn (société)");
+}
+function more(x){
+  const c=x.co,blocks=[],ex=(c&&c.extra)||{},ct=(c&&c.contact)||{};
+  if(x.company||x.rawSiren)blocks.push(`<div class="blk"><h4>Société</h4><div>${!x.done?'<span class="k">Pas encore vérifiée.</span>':c?
+    esc(cap(c.reason))+"<br>"+kv("Nom officiel :",c.official)+kv("SIREN :",(c.siren||"").replace(/(\d{3})(\d{3})(\d{3})/,"$1 $2 $3"))+kv("Siège :",c.address)+kv("Créée le",c.created)+kv("Fermée le",c.closed)
+    +kv("Forme :",ex.forme)+kv("Effectif :",ex.effectif)+kv("Dirigeants :",(c.leaders||[]).map(l=>l.name+(l.role?" ("+l.role+")":"")).join(", "))+kv("Pappers :",ex.pappers)
+    +(c.links?`<div class="links">${lk(c.links.pappers,"Pappers")}${lk(c.links.societe,"societe.com")}</div>`:""):'<span class="k">Non contrôlée.</span>'}</div></div>`);
+  const li=linkedin(x);
+  if(x.person||x.title||ct.note||li)blocks.push(`<div class="blk"><h4>Contact et poste</h4><div>${kv("Personne :",x.person||(ct.role&&ct.name))+kv("Poste indiqué :",x.title)+kv("Poste au registre :",ct.role)
+    +(!x.done&&(x.person||x.title)?'<span class="k">Pas encore vérifié.</span><br>':ct.note?esc(cap(ct.note))+"<br>":"")
+    +(li?`<span class="k">Vérifier le poste :</span><div class="links">${li}</div>`:"")}</div></div>`);
+  if(x.rawEmail)blocks.push(`<div class="blk"><h4>Email</h4><div><span class="pill">${esc(x.rawEmail)}</span><br>${!x.done?'<span class="k">Pas encore vérifié.</span>':x.email?esc(cap(x.email.reason)):""}${x.done&&c&&c.mailLink&&c.mailLink.note?"<br>"+esc(cap(c.mailLink.note)):""}</div></div>`);
+  if(x.rawPhone)blocks.push(`<div class="blk"><h4>Téléphone</h4><div><span class="pill">${esc((x.phone&&x.phone.e164)||x.rawPhone)}</span><br>${!x.done?'<span class="k">Pas encore vérifié.</span>':x.phone?esc(x.phone.reason.charAt(0).toUpperCase()+x.phone.reason.slice(1)):""}</div></div>`);
+  return blocks.join("")||'<div class="blk"><div class="k">Rien à afficher pour cette ligne.</div></div>';
+}
+// Une fiche contact. Les détails ne sont construits que si la fiche est ouverte (liste plus légère).
+function itemHTML(x){
+    const st=state(x),canWrite=x.rawEmail&&!(x.email&&x.email.status==="invalide");
+    const sub=[x.rawEmail,x.rawPhone&&((x.phone&&x.phone.e164)||x.rawPhone)].filter(Boolean).map(esc).join("  ·  ");
+    return `<div class="item s-${st} ${OPEN.has(x.i)?"open":""}" data-i="${x.i}">
+      <div class="item-main">
+        <div class="who"><div class="name">${esc(x.company)||(x.rawSiren?"SIREN "+esc(x.rawSiren):esc(x.rawEmail)||"Sans nom")}</div>${sub&&(x.company||x.rawSiren)?`<div class="sub">${sub}</div>`:x.company||x.rawSiren?'<div class="sub">Pas d\'email ni de téléphone</div>':x.rawPhone?`<div class="sub">${esc(x.rawPhone)}</div>`:""}</div>
+        <div class="tags">${tags(x)}</div>
+        <div class="acts">
+          ${x.busy?'<span class="spin"></span>':x.done?"":`<button class="btn ghost small" data-act="verify" ${BUSY?"disabled":""}>Vérifier</button>`}
+          ${canWrite?`<button class="btn ghost small" data-act="write">Écrire</button>`:""}
+          <button class="chev" data-act="toggle" aria-label="Détails">▾</button>
+        </div>
+      </div>
+      <div class="item-more">${OPEN.has(x.i)?more(x):""}</div>
+    </div>`;
+}
+// En-tête de la liste : compteurs, filtres et boutons (léger, appelé souvent).
+function renderHead(){
+  const c=counts();
+  $("todoCard").classList.toggle("hidden",!ROWS.length);
+  $("todoCount").textContent=(c.all-c.wait)+" / "+c.all+" vérifié"+(c.all-c.wait>1?"s":"");
+  // filtres
+  const F=[["all","Tous",""],["ok","OK","d-ok"],["warn","À contrôler","d-warn"],["bad","Problèmes","d-bad"],["wait","Non vérifiés","d-wait"]];
+  if(FILTER!=="all"&&!c[FILTER])FILTER="all";
+  $("filters").innerHTML=F.filter(f=>f[0]==="all"||c[f[0]]).map(f=>`<button class="chipf ${FILTER===f[0]?"on":""}" data-f="${f[0]}">${f[2]?`<span class="dot ${f[2]}"></span>`:""}${f[1]} <b>${c[f[0]]}</b></button>`).join("");
+  // boutons
+  $("verify").disabled=BUSY||!c.wait;
+  $("verify").textContent=BUSY?"Vérification…":!c.wait&&c.all?"Tout est vérifié ✓":c.wait<c.all?"Vérifier les "+c.wait+" restant"+(c.wait>1?"s":""):"Vérifier tout";
+  $("stop").classList.toggle("hidden",!BUSY);$("stop").disabled=STOP;
+}
+function render(){
+  renderHead();
+  const q=$("search").value.trim().toLowerCase();
+  const shown=ROWS.filter(x=>(FILTER==="all"||state(x)===FILTER)&&(!q||[x.company,x.rawEmail,x.rawPhone,x.rawSiren,x.person,x.title,x.co&&x.co.official].some(v=>v&&String(v).toLowerCase().includes(q))));
+  $("todo").innerHTML=shown.length?shown.map(itemHTML).join(""):`<div class="empty">Aucun contact ne correspond${q?" à « "+esc(q)+" »":""}.</div>`;
+  fillTo();
+}
+// Pendant la vérification : on ne redessine que la fiche concernée, et l'en-tête au plus une fois par image.
+let RAF=0;
+function soon(){if(RAF)return;RAF=requestAnimationFrame(()=>{RAF=0;renderHead();});}
+function paintRow(x){
+  const el=$("todo").querySelector('.item[data-i="'+x.i+'"]');
+  if(el){const t=document.createElement("template");t.innerHTML=itemHTML(x).trim();el.replaceWith(t.content.firstElementChild);}
+  soon();
+}
+$("filters").onclick=e=>{const b=e.target.closest("[data-f]");if(b){FILTER=b.dataset.f;render();}};
+let SEARCH_T=0;$("search").oninput=()=>{clearTimeout(SEARCH_T);SEARCH_T=setTimeout(render,120);};
+$("todo").onclick=e=>{
+  const it=e.target.closest(".item");if(!it)return;
+  const i=+it.dataset.i,x=ROWS.find(r=>r.i===i),act=(e.target.closest("[data-act]")||{dataset:{}}).dataset.act;
+  if(act==="verify"){verifyRows([x]);return;}
+  if(act==="write"){fillTo();$("to").value=x.rawEmail;showRecap();$("sendCard").scrollIntoView({behavior:"smooth",block:"start"});setTimeout(()=>$($("subject").value?"body":"subject").focus(),350);return;}
+  if(e.target.closest("a"))return; // lien Pappers / societe.com / LinkedIn : on ne replie pas la fiche
+  if(window.getSelection&&String(window.getSelection()))return; // on laisse copier du texte sans replier la fiche
+  OPEN.has(i)?OPEN.delete(i):OPEN.add(i);it.classList.toggle("open");
+  const m=it.querySelector(".item-more");if(OPEN.has(i)&&!m.firstChild)m.innerHTML=more(x);
+};
+
+// ---------- Export des résultats ----------
+$("export").onclick=()=>{
+  const cell=v=>{v=v==null?"":String(v);return /[";\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;};
+  const head=["entreprise","email","statut_email","telephone","statut_telephone","statut_societe","detail_societe","nom_officiel","siren","siege","bilan","contact","poste_indique","poste_registre","detail_poste","lien_email_societe","dirigeants","effectif","lien_pappers","lien_societe_com"];
+  const lab={ok:"OK",warn:"à contrôler",bad:"problème",wait:"non vérifié"};
+  const lines=ROWS.map(x=>[x.company,x.rawEmail,x.email?(x.email.status==="invalide"?"invalide":"vérifié"):"",(x.phone&&x.phone.e164)||x.rawPhone,x.phone?(x.phone.status==="invalide"?"invalide":"vérifié"):"",
+    x.co?x.co.status:"",x.co?x.co.reason:"",x.co?x.co.official:"",(x.co&&x.co.siren)||x.rawSiren,x.co?x.co.address:"",lab[state(x)],
+    x.person||(x.co&&x.co.contact&&x.co.contact.role&&x.co.contact.name)||"",x.title,x.co&&x.co.contact?x.co.contact.role:"",x.co&&x.co.contact?x.co.contact.note:"",x.co&&x.co.mailLink?x.co.mailLink.note:"",
+    x.co?(x.co.leaders||[]).map(l=>l.name+(l.role?" ("+l.role+")":"")).join(", "):"",x.co&&x.co.extra?x.co.extra.effectif:"",x.co&&x.co.links?x.co.links.pappers:"",x.co&&x.co.links?x.co.links.societe:""].map(cell).join(";"));
+  const blob=new Blob(["﻿"+head.join(";")+"\n"+lines.join("\n")],{type:"text/csv;charset=utf-8"});
+  const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="contacts-verifies.csv";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+  toast("Fichier « contacts-verifies.csv » téléchargé.","ok");
+};
+
+// Menu déroulant des destinataires : les adresses du fichier, avec leur statut.
+function fillTo(){
+  const sel=$("to"),keep=sel.value,seen=new Set(),sent=new Set(LOG.filter(l=>l.ok).map(l=>l.to));
+  const opts=ROWS.filter(x=>x.rawEmail&&!seen.has(x.rawEmail)&&seen.add(x.rawEmail)).map(x=>{
+    const bad=x.done&&x.email&&x.email.status==="invalide";
+    const tag=(bad?"invalide":x.done?"vérifié ✓":"non vérifié")+(x.co&&x.co.status==="fermée"?" · société fermée":"")+(sent.has(x.rawEmail)?" · déjà envoyé":"");
+    return `<option value="${esc(x.rawEmail)}" ${bad?"disabled":""}>${esc((x.company?x.company+" — ":"")+x.rawEmail)} (${tag})</option>`;});
+  sel.innerHTML='<option value="">— Choisir un destinataire —</option>'+opts.join("");
+  if([...sel.options].some(o=>o.value===keep&&!o.disabled))sel.value=keep;
+  $("sendCard").classList.toggle("hidden",!opts.length);showRecap();
+  if(typeof renderAuto==="function"&&!AUTO)renderAuto();
+}
+function showRecap(){
+  const x=ROWS.find(r=>r.rawEmail&&r.rawEmail===$("to").value),box=$("recap");
+  box.classList.toggle("hidden",!x);if(!x)return;
+  const closed=x.co&&x.co.status==="fermée";
+  box.innerHTML=tags(x)+(closed?" <b style=\"color:var(--bad)\">Cette société est fermée.</b>":!x.done?" Contact pas encore vérifié.":"");
+}
+$("to").onchange=showRecap;
+// Brouillon gardé dans ce navigateur (pratique en cas de rechargement)
+try{$("subject").value=localStorage.getItem("crm_objet")||"";$("body").value=localStorage.getItem("crm_message")||"";}catch{}
+function draft(){try{localStorage.setItem("crm_objet",$("subject").value);localStorage.setItem("crm_message",$("body").value);}catch{}
+  const n=$("body").value.length;$("counter").textContent=n?n+" caractère"+(n>1?"s":""):"";}
+$("subject").oninput=draft;$("body").oninput=draft;draft();
+function esc(s){return (s==null?"":String(s)).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));}
+
+// ---------- Suivi des envois (gardé dans ce navigateur) ----------
+let LOG=[];
+try{LOG=JSON.parse(localStorage.getItem("crm_suivi")||"[]");}catch{}
+function saveLog(){try{localStorage.setItem("crm_suivi",JSON.stringify(LOG.slice(0,500)));}catch{}}
+function renderLog(){
+  const ok=LOG.filter(l=>l.ok).length,ko=LOG.length-ok;
+  $("logCount").textContent=ok+" envoyé"+(ok>1?"s":"")+(ko?" · "+ko+" échec"+(ko>1?"s":""):"");
+  $("log").querySelector("tbody").innerHTML=LOG.map(l=>`<tr>
+    <td class="muted">${esc(new Date(l.at).toLocaleString("fr-FR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit"}))}</td>
+    <td class="pill">${esc(l.to)}</td>
+    <td class="wraptext">${esc(l.subject)}</td>
+    <td>${l.ok?'<span class="badge b-ok">envoyé ✓</span>':'<span class="badge b-bad">échec</span>'}</td>
+    <td class="muted wraptext">${esc(l.detail)}</td>
+    <td>${l.ok?`<button class="btn ghost small" data-unsub="${esc(l.to)}">Désinscrire</button>`:""}</td>
+  </tr>`).join("");
+  $("logCard").classList.toggle("hidden",!LOG.length);
+}
+$("logClear").onclick=()=>{if(confirm("Effacer tout le suivi des envois ?")){LOG=[];saveLog();renderLog();fillTo();}};
+renderLog();
+
+// Envoie UN message et l'inscrit dans le suivi.
+async function sendOne(to,subject,text,auto){
+  let ok=false,detail="",status=0;
+  try{
+    const r=await fetch("/api/send",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({to,subject,text,auto:!!auto})});
+    const j=await r.json().catch(()=>({}));
+    status=r.status;ok=r.ok;detail=ok?(j.id||""):(j.error||("erreur "+r.status));
+    if(status===401){toast("Session expirée : reconnecte-toi.","bad");setTimeout(()=>location.href="/login",1500);}
+  }catch(e){detail=e.message;}
+  LOG.unshift({at:Date.now(),to,subject,ok,detail});saveLog();renderLog();
+  return {ok,detail,status};
+}
+function checkForm(){
+  const subject=$("subject").value.trim(),text=$("body").value;
+  if(!subject){$("sendMsg").textContent="Ajoute un objet.";$("subject").focus();return null;}
+  if(!text.trim()){$("sendMsg").textContent="Écris ton message.";$("body").focus();return null;}
+  return {subject,text};
+}
+$("send").onclick=async()=>{
+  const to=$("to").value.trim();
+  if(!to){$("sendMsg").textContent="Choisis un destinataire dans la liste.";$("to").focus();return;}
+  const f=checkForm();if(!f)return;
+  const x=ROWS.find(r=>r.rawEmail===to);
+  $("send").disabled=true;$("send").textContent="Envoi…";$("sendMsg").textContent="";
+  const r=await sendOne(to,fillVars(f.subject,x),fillVars(f.text,x));fillTo();
+  $("sendMsg").textContent=r.ok?("Envoyé ✓ à "+to):("Échec : "+r.detail);
+  toast(r.ok?"Message envoyé à "+to+".":"Échec de l'envoi : "+r.detail,r.ok?"ok":"bad");
+  $("send").disabled=false;$("send").textContent="Envoyer";
+  if(r.ok)$("logCard").scrollIntoView({behavior:"smooth",block:"nearest"});
+};
+
+// ---------- Désinscription (réponse STOP) ----------
+$("log").onclick=async e=>{
+  const b=e.target.closest("[data-unsub]");if(!b)return;
+  const email=b.dataset.unsub;
+  if(!confirm("Désinscrire "+email+" ?\nPlus aucun message ne pourra lui être envoyé depuis cet outil."))return;
+  try{const r=await fetch("/api/unsubscribe",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({email})});
+    if(r.status===401){location.href="/login";return;}
+    if(!r.ok)throw new Error("erreur "+r.status);toast(email+" est désinscrit.","ok");loadConfig();}
+  catch(err){toast("Désinscription impossible : "+err.message,"bad");}
+};
+
+// ---------- Envoi automatique à toute la liste ----------
+let MODE="one",AUTO=false,AUTO_STOP=false,CONFIG={};
+const fillVars=(t,x)=>t.replace(/\{\s*entreprise\s*\}/gi,(x&&x.company)||"votre société");
+async function loadConfig(){try{CONFIG=await (await fetch("/api/config")).json();}catch{CONFIG={};}$("logout").classList.toggle("hidden",!CONFIG.auth);renderAuto();}
+// Contacts à qui l'envoi automatique écrira : vérifiés, email valide, société ni fermée ni introuvable, pas déjà contactés.
+function autoPlan(){
+  const sent=new Set(LOG.filter(l=>l.ok).map(l=>l.to)),seen=new Set(),inc=$("incWarn").checked;
+  const p={go:[],unverified:0,problem:0,warn:0,already:0,noMail:0};
+  ROWS.forEach(x=>{
+    if(!x.rawEmail){p.noMail++;return;}
+    if(seen.has(x.rawEmail))return;seen.add(x.rawEmail);
+    const st=state(x);
+    if(sent.has(x.rawEmail))p.already++;
+    else if(st==="wait")p.unverified++;
+    else if(st==="bad")p.problem++;
+    else if(st==="warn"&&!inc)p.warn++;
+    else p.go.push(x);
+  });
+  return p;
+}
+function renderAuto(){
+  const auto=MODE==="auto";
+  [...$("mode").children].forEach(b=>b.classList.toggle("on",b.dataset.m===MODE));
+  $("oneBox").classList.toggle("hidden",auto);$("autoBox").classList.toggle("hidden",!auto);
+  $("send").classList.toggle("hidden",auto);$("autoStart").classList.toggle("hidden",!auto||AUTO);$("autoStop").classList.toggle("hidden",!AUTO);
+  $("autoPreview").classList.toggle("hidden",!auto);
+  if(!auto)return;
+  const p=autoPlan(),n=p.go.length,pl=(k,w)=>k+" "+w+(k>1?"s":"");
+  const skipped=[p.already&&pl(p.already,"contact")+" déjà contacté"+(p.already>1?"s":""),p.unverified&&pl(p.unverified,"contact")+" pas encore vérifié"+(p.unverified>1?"s":"")+" — lance la vérification à l'étape 2",
+    p.problem&&pl(p.problem,"contact")+" avec un problème (email invalide, société fermée ou introuvable)",p.warn&&pl(p.warn,"contact")+" « à contrôler » (coche la case ci-dessous pour les inclure)",p.noMail&&pl(p.noMail,"contact")+" sans email"].filter(Boolean);
+  const mins=Math.ceil(n*(+$("delay").value)/60);
+  $("autoInfo").innerHTML=`<span class="n">${n}</span> message${n>1?"s":""} à envoyer${n>1?" — environ "+mins+" min":""}`+(skipped.length?`<ul>${skipped.map(t=>"<li>Ignoré : "+esc(t)+"</li>").join("")}</ul>`:"");
+  const w=[];
+  if(CONFIG.smtpReady===false)w.push("L'envoi n'est pas configuré (mot de passe manquant dans .env).");
+  if(CONFIG.identityOk===false)w.push("Ton identité d'expéditeur est encore celle d'exemple : remplace SENDER_IDENTITY dans .env, puis relance l'outil.");
+  $("autoWarn").classList.toggle("hidden",!w.length);$("autoWarn").textContent=w.join(" ");
+  $("autoStart").disabled=!n||w.length>0;
+  $("autoStart").textContent=n?"Lancer l'envoi automatique ("+n+")":"Aucun contact à qui écrire";
+  const x=p.go[0];
+  $("autoPreview").innerHTML=x&&($("subject").value||$("body").value)?`<span class="k">Aperçu du 1er message — à ${esc(x.rawEmail)}</span><b>${esc(fillVars($("subject").value,x))}</b>\n\n${esc(fillVars($("body").value,x))}`:"";
+  $("autoPreview").classList.toggle("hidden",!$("autoPreview").innerHTML);
+}
+$("mode").onclick=e=>{const b=e.target.closest("[data-m]");if(!b||AUTO)return;MODE=b.dataset.m;$("sendMsg").textContent="";if(MODE==="auto")loadConfig();renderAuto();};
+$("incWarn").onchange=renderAuto;$("delay").onchange=renderAuto;
+$("subject").addEventListener("input",renderAuto);$("body").addEventListener("input",renderAuto);
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+$("autoStart").onclick=async()=>{
+  if(AUTO)return;
+  const f=checkForm();if(!f)return;
+  const targets=autoPlan().go,delay=+$("delay").value;
+  if(!targets.length)return;
+  if(!confirm("Envoyer ce message à "+targets.length+" contact"+(targets.length>1?"s":"")+" ?\n\nObjet : "+f.subject+"\nRythme : 1 message toutes les "+delay+" secondes.\n\nTu peux arrêter à tout moment avec le bouton « Arrêter »."))return;
+  AUTO=true;AUTO_STOP=false;renderAuto();$("autoProg").classList.remove("hidden");$("autoBar").style.width="0";$("autoStop").disabled=false;
+  ["subject","body","incWarn","delay"].forEach(id=>$(id).disabled=true);
+  let ok=0,ko=0,streak=0,why="";
+  for(let k=0;k<targets.length;k++){
+    if(AUTO_STOP){why="arrêté";break;}
+    const x=targets[k];
+    $("sendMsg").textContent="Envoi "+(k+1)+" / "+targets.length+" — "+x.rawEmail+"…";
+    let r=await sendOne(x.rawEmail,fillVars(f.subject,x),fillVars(f.text,x),true);
+    if(r.status===429&&!AUTO_STOP){ // limite de débit du serveur : on patiente une minute puis on réessaie une fois
+      for(let s=60;s>0&&!AUTO_STOP;s--){$("sendMsg").textContent="Limite de débit atteinte — reprise dans "+s+" s…";await wait(1000);}
+      if(!AUTO_STOP)r=await sendOne(x.rawEmail,fillVars(f.subject,x),fillVars(f.text,x),true);
+    }
+    if(r.status===401){why="arrêté : session expirée";break;}
+    if(r.ok){ok++;streak=0;}else if(r.status===409){ko++;}else{ko++;streak++;} // 409 = déjà contacté : ignoré, pas une panne
+    $("autoBar").style.width=Math.round((k+1)/targets.length*100)+"%";
+    if(!r.ok&&(r.status===400||/Connexion refusée/.test(r.detail))){why="arrêté : "+r.detail;break;} // problème de configuration : inutile de continuer
+    if(streak>=3){why="arrêté après 3 échecs de suite";break;}
+    if(k<targets.length-1)for(let s=delay;s>0&&!AUTO_STOP;s--){$("sendMsg").textContent=ok+" envoyé"+(ok>1?"s":"")+(ko?", "+ko+" échec"+(ko>1?"s":""):"")+" — prochain message dans "+s+" s…";await wait(1000);}
+  }
+  AUTO=false;["subject","body","incWarn","delay"].forEach(id=>$(id).disabled=false);
+  const msg=(why?"Envoi automatique "+why:"Envoi automatique terminé")+" — "+ok+" envoyé"+(ok>1?"s":"")+(ko?", "+ko+" échec"+(ko>1?"s":""):"")+".";
+  $("sendMsg").textContent=msg;toast(msg,ko||why.startsWith("arrêté :")?"bad":"ok");
+  fillTo();renderAuto();
+};
+$("autoStop").onclick=()=>{AUTO_STOP=true;$("autoStop").disabled=true;$("sendMsg").textContent="Arrêt en cours…";};
+window.addEventListener("beforeunload",e=>{if(AUTO){e.preventDefault();e.returnValue="";}});
+loadConfig();
+</script>
+</body>
+</html>
