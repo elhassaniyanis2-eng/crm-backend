@@ -4,16 +4,22 @@ services:
   - type: web
     name: crm-verif-envoi
     runtime: node
-    plan: free
+    plan: starter   # offre payante : pas de mise en veille, envoi d'emails possible
     buildCommand: npm ci --omit=dev
     startCommand: node server.js
     healthCheckPath: /healthz
     autoDeploy: true
+    disk:            # petit disque conservé : garde la liste des désinscrits entre deux redémarrages
+      name: donnees
+      mountPath: /var/data
+      sizeGB: 1
     envVars:
       - key: NODE_VERSION
         value: "22"
       - key: HOSTED
         value: "true"
+      - key: DATA_DIR
+        value: /var/data
       - key: CRM_PASSWORD   # obligatoire : mot de passe demandé à l'ouverture
         sync: false
       - key: SMTP_HOST

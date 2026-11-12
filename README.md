@@ -52,7 +52,7 @@ Le dépôt contient `render.yaml` pour un hébergement sur [Render](https://rend
 2. Sur Render : **New + → Blueprint**, choisis le dépôt, puis saisis les valeurs demandées (`CRM_PASSWORD`, réglages SMTP, identité). Elles restent chez Render, jamais dans le dépôt.
 3. Render donne une adresse fixe `https://….onrender.com`.
 
-À savoir : sans `CRM_PASSWORD`, l'outil hébergé refuse de démarrer. L'offre gratuite met le service en veille après 15 minutes sans visite (le premier chargement prend alors environ une minute), efface `desinscrits.txt` à chaque redémarrage, et peut bloquer l'envoi d'emails par SMTP : dans ce cas la vérification fonctionne, mais l'envoi demande une offre payante ou reste à faire depuis le Mac.
+À savoir : sans `CRM_PASSWORD`, l'outil hébergé refuse de démarrer. `render.yaml` est réglé sur l'offre payante « Starter » : pas de mise en veille, envoi d'emails possible (ports 465 et 587), et un disque de 1 Go qui conserve `desinscrits.txt`. Fais un envoi test vers ta propre adresse après la mise en ligne. Pour l'offre gratuite, remplace `plan: starter` par `plan: free` et supprime le bloc `disk` : le service se met alors en veille après 15 minutes, l'envoi d'emails est bloqué et la liste des désinscrits est effacée à chaque redémarrage.
 
 ## Ce que l'outil fait / ne fait pas
 

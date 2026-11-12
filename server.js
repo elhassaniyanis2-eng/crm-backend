@@ -517,6 +517,7 @@ const autoSent = new Map(); // adresse -> date du dernier envoi
 
 // Liste des désinscrits : une adresse par ligne dans desinscrits.txt. Aucun envoi ne part vers ces adresses.
 const UNSUB_FILE = (process.env.DATA_DIR ? process.env.DATA_DIR.replace(/\/+$/, '') + '/' : '') + 'desinscrits.txt'; // DATA_DIR : dossier conservé par l'hébergeur
+if (process.env.DATA_DIR) fs.mkdirSync(process.env.DATA_DIR, { recursive: true });
 if (!fs.existsSync(UNSUB_FILE)) {
   fs.writeFileSync(UNSUB_FILE, "# Adresses qui ont demandé à ne plus recevoir de messages (réponse STOP).\n# Une adresse par ligne. L'outil refuse tout envoi vers ces adresses.\n");
 }
