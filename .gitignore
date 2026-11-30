@@ -6,6 +6,7 @@
 # Données de contacts et listes (restent sur l'ordinateur)
 *.csv
 *.txt
+pipeline.json*
 !test-50-societes.csv
 
 # Outils de tunnel et fichiers de partage

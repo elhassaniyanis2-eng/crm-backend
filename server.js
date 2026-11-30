@@ -6,7 +6,9 @@ import nodemailer from 'nodemailer';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
-import { parsePhoneNumberFromString } from 'libphonenumber-js/max'; // version complète : distingue mobile et fixe
+import { parsePhoneNumberFromString } from 'libphonenumber-js/max';
+import { registerProspection, SECTORS } from './prospection.js';
+import { registerPipeline } from './pipeline.js'; // version complète : distingue mobile et fixe
 
 const app = express();
 app.disable('x-powered-by');
@@ -487,6 +489,10 @@ app.post('/api/verify-phone', (req, res) => {
   res.json({ results: list.map(p => verifyPhone(p, country)) });
 });
 
+/* ---------- Prospection RSSI (voir prospection.js) ---------- */
+const pros = registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFFECTIF });
+app.get('/api/prospects/sectors', (req, res) => res.json(Object.fromEntries(Object.entries(SECTORS).map(([k, v]) => [k, v.label]))));
+
 /* ---------- Envoi SMTP (contrôlé, message par message) ---------- */
 let transporter = null;
 function getTransport() {
@@ -516,7 +522,8 @@ function rateTake() {
 const autoSent = new Map(); // adresse -> date du dernier envoi
 
 // Liste des désinscrits : une adresse par ligne dans desinscrits.txt. Aucun envoi ne part vers ces adresses.
-const UNSUB_FILE = (process.env.DATA_DIR ? process.env.DATA_DIR.replace(/\/+$/, '') + '/' : '') + 'desinscrits.txt'; // DATA_DIR : dossier conservé par l'hébergeur
+const DATA_PREFIX = process.env.DATA_DIR ? process.env.DATA_DIR.replace(/\/+$/, '') + '/' : ''; // DATA_DIR : dossier conservé par l'hébergeur
+const UNSUB_FILE = DATA_PREFIX + 'desinscrits.txt';
 if (process.env.DATA_DIR) fs.mkdirSync(process.env.DATA_DIR, { recursive: true });
 if (!fs.existsSync(UNSUB_FILE)) {
   fs.writeFileSync(UNSUB_FILE, "# Adresses qui ont demandé à ne plus recevoir de messages (réponse STOP).\n# Une adresse par ligne. L'outil refuse tout envoi vers ces adresses.\n");
@@ -538,6 +545,9 @@ app.get('/api/config', (req, res) => {
     identityOk: identityOk(),
     auth: !!PASSWORD,
     pappersReady: !!(process.env.PAPPERS_API_KEY || '').trim(),
+    ftReady: pros.ftReady(),
+    hunterReady: pros.hunterReady(),
+    smtpProbe: String(process.env.SMTP_PROBE).toLowerCase() === 'true',
     maxPerMin: Number(process.env.SEND_MAX_PER_MIN || 20),
     unsubscribed: unsubscribed().size,
   });
@@ -547,44 +557,55 @@ app.post('/api/unsubscribe', (req, res) => {
   const email = String(req.body?.email || '').trim().toLowerCase();
   if (!EMAIL_RE.test(email)) return res.status(400).json({ error: 'adresse invalide' });
   if (!unsubscribed().has(email)) fs.appendFileSync(UNSUB_FILE, email + '\n');
+  pipe.markUnsub(email);
   res.json({ ok: true, total: unsubscribed().size });
 });
+
+// Envoi d'UN message (premier contact ou relance) : contrôles communs, limite de débit, pied de page de conformité.
+// Renvoie { ok:true, id } ou { ok:false, status, error }.
+async function deliver({ to, subject, text, inReplyTo, references }) {
+  if (!process.env.SMTP_HOST) return { ok: false, status: 400, error: 'SMTP non configuré (voir .env)' };
+  const pass = (process.env.SMTP_PASS || '').replace(/\s+/g, '');
+  if (!pass || /^COLLE_ICI|^motdepasse/i.test(pass)) return { ok: false, status: 400, error: "Mot de passe d'envoi manquant : mets ton mot de passe d'application dans SMTP_PASS (fichier .env), puis relance l'outil" };
+  if (unsubscribed().has(to)) return { ok: false, status: 403, error: 'adresse désinscrite (liste desinscrits.txt) — aucun envoi' };
+  if (!rateTake()) return { ok: false, status: 429, error: 'Limite d\'envoi atteinte, réessaie dans une minute' };
+  // Conformité : identité + désinscription ajoutées automatiquement
+  const foot = '\n\n—\n' + (process.env.SENDER_IDENTITY || '') + '\n' + (process.env.UNSUBSCRIBE || '');
+  const headers = { 'List-Unsubscribe': '<mailto:' + (process.env.SMTP_USER || '') + '?subject=STOP>' };
+  try {
+    const info = await getTransport().sendMail({
+      from: process.env.SMTP_FROM || process.env.SMTP_USER, to, subject, text: text + foot, headers,
+      ...(inReplyTo ? { inReplyTo, references: (references && references.length ? references : [inReplyTo]).slice(-10) } : {}), // relance : même fil de discussion
+    });
+    return { ok: true, id: info.messageId };
+  } catch (e) {
+    if (e.code === 'EAUTH' || e.code === 'ECONNECTION' || e.code === 'ETIMEDOUT' || e.code === 'ESOCKET') transporter = null; // on repartira d'une connexion neuve
+    const error = e.code === 'EAUTH'
+      ? "Connexion refusée par le serveur mail : vérifie SMTP_USER et SMTP_PASS dans .env (pour Gmail, il faut un mot de passe d'application)"
+      : e.code === 'ETIMEDOUT' || e.code === 'ECONNECTION' || e.code === 'ESOCKET'
+        ? 'Serveur mail injoignable (' + (process.env.SMTP_HOST || '') + ':' + (process.env.SMTP_PORT || 587) + ')' + (HOSTED ? " : l'hébergeur bloque peut-être l'envoi d'emails (ports SMTP fermés)" : ' : vérifie la connexion Internet et les réglages SMTP dans .env')
+        : e.message;
+    return { ok: false, status: 500, error };
+  }
+}
+
+/* ---------- Pipeline et relances (voir pipeline.js) ---------- */
+const pipe = registerPipeline(app, { safe, file: DATA_PREFIX + 'pipeline.json', deliver, unsubscribed, identityOk, EMAIL_RE });
 
 app.post('/api/send', safe(async (req, res) => {
   const to = String(req.body?.to || '').trim().toLowerCase(), subject = String(req.body?.subject || '').replace(/[\r\n]+/g, ' ').trim(), text = String(req.body?.text || '');
   if (!to || !subject || !text.trim()) return res.status(400).json({ error: 'to, subject et text sont requis' });
   if (!EMAIL_RE.test(to)) return res.status(422).json({ error: 'adresse du destinataire invalide (une seule adresse par envoi)' });
-  if (!process.env.SMTP_HOST) return res.status(400).json({ error: 'SMTP non configuré (voir .env)' });
-  const pass = (process.env.SMTP_PASS || '').replace(/\s+/g, '');
-  if (!pass || /^COLLE_ICI|^motdepasse/i.test(pass)) return res.status(400).json({ error: "Mot de passe d'envoi manquant : mets ton mot de passe d'application dans SMTP_PASS (fichier .env), puis relance l'outil" });
-  if (unsubscribed().has(to)) return res.status(403).json({ error: 'adresse désinscrite (liste desinscrits.txt) — aucun envoi' });
   if (req.body?.auto && !identityOk()) return res.status(400).json({ error: "Envoi automatique bloqué : remplace d'abord SENDER_IDENTITY dans .env par ta vraie identité" });
   const now = Date.now();
   for (const [k, t] of autoSent) if (now - t > 24 * 3600 * 1000) autoSent.delete(k);
   if (req.body?.auto && autoSent.has(to)) return res.status(409).json({ error: 'déjà contacté il y a moins de 24 heures — envoi ignoré' });
-  if (!rateTake()) return res.status(429).json({ error: 'Limite d\'envoi atteinte, réessaie dans une minute' });
-  autoSent.set(to, now); // réservé tout de suite : deux envois simultanés vers la même adresse ne partent pas en double
-
-  // Conformité : identité + désinscription ajoutées automatiquement
-  const foot = '\n\n—\n' + (process.env.SENDER_IDENTITY || '') + '\n' + (process.env.UNSUBSCRIBE || '');
-  try {
-    const info = await getTransport().sendMail({
-      from: process.env.SMTP_FROM || process.env.SMTP_USER,
-      to, subject,
-      text: text + foot,
-      headers: { 'List-Unsubscribe': '<mailto:' + (process.env.SMTP_USER || '') + '?subject=STOP>' },
-    });
-    res.json({ ok: true, id: info.messageId });
-  } catch (e) {
-    autoSent.delete(to); // rien n'est parti : l'adresse reste disponible
-    if (e.code === 'EAUTH' || e.code === 'ECONNECTION' || e.code === 'ETIMEDOUT' || e.code === 'ESOCKET') transporter = null; // on repartira d'une connexion neuve
-    const msg = e.code === 'EAUTH'
-      ? "Connexion refusée par le serveur mail : vérifie SMTP_USER et SMTP_PASS dans .env (pour Gmail, il faut un mot de passe d'application)"
-      : e.code === 'ETIMEDOUT' || e.code === 'ECONNECTION' || e.code === 'ESOCKET'
-        ? 'Serveur mail injoignable (' + (process.env.SMTP_HOST || '') + ':' + (process.env.SMTP_PORT || 587) + ')' + (HOSTED ? " : l'hébergeur bloque peut-être l'envoi d'emails (ports SMTP fermés)" : ' : vérifie la connexion Internet et les réglages SMTP dans .env')
-        : e.message;
-    res.status(500).json({ error: msg });
-  }
+  if (req.body?.auto && pipe.known(to)) return res.status(409).json({ error: 'déjà dans le pipeline (contacté auparavant) — envoi ignoré, les relances suivent leur cours' });
+  if (req.body?.auto) autoSent.set(to, now); // réservé tout de suite : deux envois simultanés vers la même adresse ne partent pas en double
+  const r = await deliver({ to, subject, text });
+  if (!r.ok) { autoSent.delete(to); return res.status(r.status || 500).json({ error: r.error }); } // rien n'est parti : l'adresse reste disponible
+  pipe.recordSend(to, req.body?.meta, subject, text, r.id);
+  res.json({ ok: true, id: r.id });
 }));
 
 // Demande mal formée ou erreur imprévue : réponse courte et lisible, sans détail technique.

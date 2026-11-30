@@ -69,3 +69,22 @@ Le dépôt contient `render.yaml` pour un hébergement sur [Render](https://rend
 ## Conformité
 
 Prospection B2B uniquement, sur données licites, avec base légale (intérêt légitime), message pertinent au regard de la fonction du destinataire, et droit d'opposition respecté immédiatement. Garde une trace de la source de chaque contact.
+
+## Prospection RSSI (étape 0 de la page)
+
+Trouve des entreprises qualifiées puis le contact de leur RSSI, et les ajoute au CRM pour la vérification et l'envoi.
+
+- **Recherche par secteur et chiffre d'affaires** : annuaire officiel des entreprises (sans clé) — secteur, départements, effectif minimum, CA minimum. Chaque société affiche CA, résultat, dirigeants, et les procédures collectives publiées au BODACC (les sociétés en redressement ou liquidation récents sont marquées « à écarter »).
+- **Entreprises qui recrutent en alternance** : offres d'apprentissage et de professionnalisation France Travail correspondant à tes mots-clés. Nécessite `FT_CLIENT_ID` et `FT_CLIENT_SECRET` (gratuit sur francetravail.io, API « Offres d'emploi v2 »).
+- **Contact RSSI** : avec `HUNTER_API_KEY` (hunter.io, 25 sociétés par mois en gratuit), l'outil liste les personnes publiées pour le domaine de la société et retient en priorité RSSI / CISO, sinon DSI. Sans clé : cherche le nom sur LinkedIn (liens fournis), saisis-le, l'outil construit l'email au format de la société (confirmé par le serveur mail si `SMTP_PROBE=true`).
+- **Score de qualification /100** : CA, effectif, offres d'alternance, secteur NIS2, croissance, rentabilité, contact identifié.
+- **Conformité** : la source de chaque contact est conservée (colonne `source` de l'export). Prospection B2B uniquement, message en rapport avec la fonction du destinataire, désinscription respectée.
+
+## Pipeline et relances (étape 5 de la page)
+
+Chaque premier message envoyé crée une fiche dans `pipeline.json` (dans `DATA_DIR` s'il est défini, jamais publié sur Git) : statut, historique, note.
+
+- **Statuts** : contacté, relancé 1 fois, relancé 2 fois, a répondu, rendez-vous, alternant recruté, pas intéressé, désinscrit. Tu changes le statut depuis la liste ; un contact désinscrit (bouton « Désinscrire » du suivi) passe automatiquement en « Désinscrit ».
+- **Relances** : relance 1 après 4 jours sans réponse, relance 2 six jours plus tard, puis plus rien (délais et textes modifiables dans « Réglages des relances »). Elles partent en réponse au premier message, dans le même fil, avec le message initial cité. Elles s'arrêtent dès que le statut n'est plus « contacté » ou « relancé 1 fois ».
+- **Envoi** : bouton « Envoyer les relances dues » (1 message toutes les 30 secondes), ou relances automatiques à activer dans les réglages — vérifiées toutes les 15 minutes, du lundi au vendredi de 9 h à 18 h (heure de Paris), tant que l'outil est lancé.
+- **Garde-fous** : aucune relance si un modèle contient encore un passage `[entre crochets]` ou si `SENDER_IDENTITY` est celle d'exemple ; l'envoi automatique de campagne ignore les adresses déjà présentes dans le pipeline.

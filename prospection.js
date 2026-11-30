@@ -1,0 +1,372 @@
+/* ---------- Prospection RSSI ----------
+   Trouve des entreprises qualifiées (secteur, taille, chiffre d'affaires, recrutement en alternance) puis
+   cherche le contact du RSSI. Sources utilisées, toutes publiques ou avec ta propre clé :
+   - Annuaire des entreprises (recherche-entreprises.api.gouv.fr) : sociétés actives, effectif, CA, résultat, dirigeants. Sans clé.
+   - BODACC (bodacc-datadila.opendatasoft.com) : procédures collectives (redressement, liquidation). Sans clé.
+   - Offres d'emploi France Travail (francetravail.io) : offres en apprentissage / professionnalisation. Clé gratuite (FT_CLIENT_ID / FT_CLIENT_SECRET).
+   - Hunter.io : personnes et emails publics d'un domaine, avec leur poste. Clé gratuite limitée (HUNTER_API_KEY).
+   - Domaine email de la société : suggestion publique Clearbit, puis contrôle du serveur mail (MX).
+   Aucune page LinkedIn n'est lue automatiquement (interdit par ses conditions) : l'outil donne des liens de recherche. */
+import dns from 'node:dns/promises';
+
+const RE_API = 'https://recherche-entreprises.api.gouv.fr/search';
+const BODACC = 'https://bodacc-datadila.opendatasoft.com/api/explore/v2.1/catalog/datasets/annonces-commerciales/records';
+
+// Secteurs proposés. nis2 = secteur concerné par la directive NIS2 (obligations de cybersécurité renforcées → besoin de RSSI).
+export const SECTORS = {
+  tous: { label: 'Tous secteurs' },
+  numerique: { label: 'Numérique : ESN, éditeurs, hébergeurs', naf: '62.01Z,62.02A,62.02B,62.03Z,62.09Z,63.11Z,63.12Z,58.29A,58.29B,58.29C' },
+  telecom: { label: 'Télécoms', naf: '61.10Z,61.20Z,61.30Z,61.90Z' },
+  finance: { label: 'Banque, assurance, finance', section: 'K' },
+  sante: { label: 'Santé (hôpitaux, cliniques, labos)', section: 'Q' },
+  energie: { label: 'Énergie', section: 'D' },
+  eau: { label: 'Eau, déchets', section: 'E' },
+  transport: { label: 'Transport, logistique', section: 'H' },
+  industrie: { label: 'Industrie', section: 'C' },
+  commerce: { label: 'Commerce, distribution', section: 'G' },
+  conseil: { label: 'Conseil, ingénierie', naf: '70.22Z,71.12A,71.12B,74.90B' },
+  public: { label: 'Administration, collectivités', section: 'O' },
+};
+// NAF concernés par NIS2 (entités essentielles ou importantes), par préfixe de division.
+const NIS2_DIV = /^(35|36|37|38|39|49|50|51|52|53|61|62|63|64|65|66|84|86|20|21|26|27|28|29|30|10|11|80)\./;
+const isNis2 = naf => NIS2_DIV.test(String(naf || ''));
+
+const SIZES = {
+  '': [],
+  '20': ['12', '21', '22', '31', '32', '41', '42', '51', '52', '53'],
+  '50': ['21', '22', '31', '32', '41', '42', '51', '52', '53'],
+  '250': ['32', '41', '42', '51', '52', '53'],
+  '1000': ['42', '51', '52', '53'],
+};
+const SIZE_RANK = { NN: 0, '00': 0, '01': 1, '02': 2, '03': 3, 11: 4, 12: 5, 21: 6, 22: 7, 31: 8, 32: 9, 41: 10, 42: 11, 51: 12, 52: 13, 53: 14 };
+
+const strip = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '');
+const norm = s => strip(s).toUpperCase().replace(/[^A-Z0-9]+/g, ' ')
+  .replace(/\b(SARL|SAS|SASU|SA|SE|EURL|SCI|SNC|GROUPE|GROUP|FRANCE|LA|LE|LES|DE|DU|DES|ET)\b/g, ' ').replace(/\s+/g, ' ').trim();
+const slug = s => strip(s).toLowerCase().replace(/[^a-z]/g, '');
+const titleCase = s => String(s || '').toLowerCase().replace(/(^|[\s\-'])\p{L}/gu, c => c.toUpperCase());
+
+export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFFECTIF }) {
+  const fetchJson = async (url, opts = {}, ms = 10000) => {
+    const r = await fetch(url, { ...opts, signal: AbortSignal.timeout(ms) });
+    const text = await r.text();
+    let json = null;
+    try { json = text ? JSON.parse(text) : null; } catch {}
+    return { status: r.status, ok: r.ok, json };
+  };
+
+  /* ----- Annuaire : recherche filtrée ----- */
+  async function registry(params) {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      await apiSlot();
+      const r = await fetchJson(RE_API + '?' + new URLSearchParams(params), {}, 12000);
+      if (r.status === 429) { await new Promise(res => setTimeout(res, 1000)); continue; }
+      if (!r.ok) throw new Error('annuaire indisponible (erreur ' + r.status + ')');
+      return r.json;
+    }
+    throw new Error('annuaire saturé, réessaie dans un instant');
+  }
+
+  function company(c) {
+    const fin = c.finances || {}, years = Object.keys(fin).sort();
+    const last = years[years.length - 1], prev = years[years.length - 2];
+    const ca = last ? fin[last]?.ca ?? null : null, prevCa = prev ? fin[prev]?.ca ?? null : null;
+    const naf = c.activite_principale || c.siege?.activite_principale || '';
+    const hidden = v => /prot[ée]g[ée]/i.test(String(v || '')); // personne ou adresse non diffusée (opposition à la diffusion)
+    return {
+      siren: c.siren, name: c.nom_complet || c.nom_raison_sociale || '', sigle: c.sigle || '',
+      naf, nis2: isNis2(naf), effCode: c.tranche_effectif_salarie || '', effectif: EFFECTIF[c.tranche_effectif_salarie] || 'effectif non publié',
+      categorie: c.categorie_entreprise || '', ca, caYear: last || '', resultat: last ? fin[last]?.resultat_net ?? null : null,
+      growth: ca && prevCa ? ca / prevCa - 1 : null,
+      address: hidden(c.siege?.adresse) ? '' : c.siege?.adresse || '', city: hidden(c.siege?.libelle_commune) ? '' : c.siege?.libelle_commune || '', cp: c.siege?.code_postal || '',
+      created: /^1900-01-01/.test(c.date_creation || '') ? '' : c.date_creation || '', etabs: c.nombre_etablissements_ouverts || 0,
+      leaders: (c.dirigeants || []).filter(d => d.type_dirigeant === 'personne physique' && d.nom && !hidden(d.nom))
+        .slice(0, 6).map(d => ({ name: titleCase(((d.prenoms || '').split(/[ ,]+/)[0] + ' ' + d.nom).trim()), role: d.qualite || '' })),
+      active: c.etat_administratif === 'A',
+    };
+  }
+
+  /* ----- BODACC : dernière procédure collective ----- */
+  function procedure(siren) {
+    return cached('bodacc:' + siren, async () => {
+      const where = `registre like "${siren}" and familleavis="collective"`;
+      const r = await fetchJson(BODACC + '?' + new URLSearchParams({ where, order_by: 'dateparution desc', limit: '1', select: 'dateparution,jugement' }), {}, 8000);
+      if (!r.ok) throw new Error('BODACC ' + r.status);
+      const rec = r.json?.results?.[0];
+      if (!rec) return { none: true };
+      let j = {};
+      try { j = JSON.parse(rec.jugement || '{}'); } catch {}
+      const nature = j.nature || j.famille || 'procédure collective';
+      const date = /^\d{4}-\d{2}-\d{2}/.test(j.date || '') ? j.date : rec.dateparution; // la date du jugement est parfois écrite en toutes lettres
+      const ageYears = (Date.now() - new Date(date).getTime()) / (365.25 * 864e5);
+      // Seuls l'ouverture d'une sauvegarde, d'un redressement ou d'une liquidation comptent (pas les « autres jugements », ni les clôtures).
+      const serious = /(ouverture|redressement|liquidation|sauvegarde|conversion|cessation|plan de cession)/i.test(nature) && !/cl[ôo]ture|homologation|fin de|rapport|r[ée]solution du plan/i.test(nature);
+      return { nature, date, recent: serious && ageYears < 3, liquidation: serious && /liquidation/i.test(nature) && ageYears < 5 };
+    }).catch(() => ({ error: true }));
+  }
+
+  /* ----- France Travail : offres en alternance ----- */
+  const ftReady = () => !!(process.env.FT_CLIENT_ID || '').trim() && !!(process.env.FT_CLIENT_SECRET || '').trim();
+  let ftToken = null;
+  async function ftAuth() {
+    if (ftToken && ftToken.exp > Date.now()) return ftToken.v;
+    const body = new URLSearchParams({ grant_type: 'client_credentials', client_id: process.env.FT_CLIENT_ID.trim(), client_secret: process.env.FT_CLIENT_SECRET.trim(), scope: 'api_offresdemploiv2 o2dsoffre' });
+    const r = await fetchJson('https://entreprise.francetravail.fr/connexion/oauth2/access_token?realm=%2Fpartenaire', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body });
+    if (!r.ok || !r.json?.access_token) throw new Error('clés France Travail refusées (vérifie FT_CLIENT_ID et FT_CLIENT_SECRET)');
+    ftToken = { v: r.json.access_token, exp: Date.now() + ((r.json.expires_in || 1400) - 60) * 1000 };
+    return ftToken.v;
+  }
+  // Offres en apprentissage (E2) et professionnalisation (FS) pour les mots-clés et départements donnés.
+  function ftOffers(keywords, deps) {
+    const kws = keywords.slice(0, 3), dp = deps.slice(0, 5).join(',');
+    return cached('ft:' + kws.join('|') + ':' + dp, async () => {
+      const token = await ftAuth();
+      const all = new Map();
+      for (const kw of kws) {
+        for (const nature of ['E2', 'FS']) {
+          const p = { motsCles: kw, natureContrat: nature, range: '0-149', sort: '1' };
+          if (dp) p.departement = dp;
+          const r = await fetchJson('https://api.francetravail.io/partenaire/offresdemploi/v2/offres/search?' + new URLSearchParams(p), { headers: { Authorization: 'Bearer ' + token, Accept: 'application/json' } });
+          if (r.status === 204) continue;
+          if (r.status === 401) { ftToken = null; throw new Error('accès France Travail refusé'); }
+          if (!r.ok) throw new Error('France Travail indisponible (erreur ' + r.status + ')');
+          for (const o of r.json?.resultats || []) {
+            if (all.has(o.id)) continue;
+            all.set(o.id, {
+              id: o.id, title: o.intitule || '', date: (o.dateCreation || '').slice(0, 10), place: o.lieuTravail?.libelle || '',
+              company: o.entreprise?.nom || '', siret: o.entreprise?.siret || '', contrat: nature === 'E2' ? 'apprentissage' : 'professionnalisation',
+              url: o.origineOffre?.urlOrigine || ('https://candidat.francetravail.fr/offres/recherche/detail/' + o.id),
+            });
+          }
+        }
+      }
+      return [...all.values()];
+    });
+  }
+  // Rattache des offres à une société : par SIREN si l'offre le donne, sinon par le nom.
+  function offersFor(c, offers) {
+    const names = [c.name, c.sigle].map(norm).filter(n => n.length >= 3);
+    return offers.filter(o => (o.siret && o.siret.slice(0, 9) === c.siren) || (o.company && names.some(n => { const on = norm(o.company); return on === n || (on.length >= 4 && (on.includes(n) || n.includes(on))); })));
+  }
+  const jobLinks = name => {
+    const q = encodeURIComponent(name + ' alternance');
+    return {
+      francetravail: 'https://candidat.francetravail.fr/offres/recherche?motsCles=' + q,
+      indeed: 'https://fr.indeed.com/emplois?q=' + q,
+      wttj: 'https://www.welcometothejungle.com/fr/jobs?query=' + q,
+      linkedin: 'https://www.linkedin.com/jobs/search/?keywords=' + q,
+    };
+  };
+
+  async function finish(list, offers) {
+    // BODACC + offres pour chaque société (5 à la fois).
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(5, list.length) }, async () => {
+      while (next < list.length) {
+        const c = list[next++];
+        c.procedure = await procedure(c.siren);
+        if (offers) c.offers = offersFor(c, offers).slice(0, 8);
+        c.jobLinks = jobLinks(c.sigle || c.name);
+      }
+    }));
+    return list;
+  }
+
+  const kwList = s => String(s || '').split(/[,;\n]+/).map(x => x.trim()).filter(Boolean);
+  const depList = s => String(s || '').split(/[\s,;]+/).map(x => x.trim().toUpperCase()).filter(x => /^(\d{2,3}|2A|2B)$/.test(x));
+
+  // Recherche par secteur / taille / CA / zone (annuaire), avec le signal de recrutement si France Travail est configuré.
+  app.post('/api/prospects/search', safe(async (req, res) => {
+    const b = req.body || {}, sector = SECTORS[b.sector] || SECTORS.tous, deps = depList(b.deps);
+    const params = { etat_administratif: 'A', per_page: '25', page: String(Math.max(1, Math.min(40, +b.page || 1))), q: String(b.q || '').slice(0, 80) };
+    if (sector.naf) params.activite_principale = sector.naf;
+    if (sector.section) params.section_activite_principale = sector.section;
+    if (deps.length) params.departement = deps.join(',');
+    if (SIZES[b.size]?.length) params.tranche_effectif_salarie = SIZES[b.size].join(',');
+    if (+b.caMin > 0) params.ca_min = String(+b.caMin);
+    if (!params.q) delete params.q;
+    if (!params.q && !params.activite_principale && !params.section_activite_principale && !params.departement && !params.tranche_effectif_salarie && !params.ca_min) {
+      return res.status(400).json({ error: 'choisis au moins un critère (secteur, zone, taille, chiffre d\'affaires ou nom)' });
+    }
+    const data = await registry(params);
+    let offers = null, ftError = '';
+    if (ftReady() && b.withJobs !== false) {
+      try { offers = await ftOffers(kwList(b.keywords).length ? kwList(b.keywords) : ['cybersécurité'], deps); } catch (e) { ftError = e.message; }
+    }
+    const list = await finish((data.results || []).map(company), offers);
+    res.json({ results: list, total: data.total_results || 0, page: +params.page, pages: data.total_pages || 1, ftReady: ftReady(), ftError, offersSeen: offers ? offers.length : null });
+  }));
+
+  // Recherche par les offres d'alternance publiées (France Travail), puis contrôle de chaque société dans l'annuaire.
+  app.post('/api/prospects/recruiting', safe(async (req, res) => {
+    if (!ftReady()) return res.status(400).json({ error: 'Clés France Travail manquantes : ajoute FT_CLIENT_ID et FT_CLIENT_SECRET dans .env (gratuit sur francetravail.io), puis relance l\'outil' });
+    const b = req.body || {}, deps = depList(b.deps), kws = kwList(b.keywords).length ? kwList(b.keywords) : ['cybersécurité'];
+    const offers = await ftOffers(kws, deps);
+    // Une société par nom d'employeur (les offres anonymes sont ignorées).
+    const byName = new Map();
+    for (const o of offers) {
+      const k = o.siret ? 'S' + o.siret.slice(0, 9) : 'N' + norm(o.company);
+      if (k === 'N' || !o.company && !o.siret) continue;
+      if (!byName.has(k)) byName.set(k, { name: o.company, siren: o.siret ? o.siret.slice(0, 9) : '' });
+    }
+    const wanted = [...byName.values()].slice(0, 60), found = new Map();
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(4, wanted.length) }, async () => {
+      while (next < wanted.length) {
+        const w = wanted[next++];
+        try {
+          const d = await registry({ q: w.siren || w.name, per_page: '5', etat_administratif: 'A' });
+          const rs = d.results || [];
+          const pick = (w.siren && rs.find(c => c.siren === w.siren)) || rs.find(c => norm(c.nom_complet) === norm(w.name) || norm(c.nom_raison_sociale) === norm(w.name) || norm(c.sigle) === norm(w.name)) || null;
+          if (pick && !found.has(pick.siren)) found.set(pick.siren, company(pick));
+        } catch {}
+      }
+    }));
+    const minRank = SIZE_RANK[(SIZES[b.size] || [])[0]] ?? 0, caMin = +b.caMin || 0;
+    let list = [...found.values()].filter(c =>
+      (!minRank || (SIZE_RANK[c.effCode] ?? 0) >= minRank) && (!caMin || c.ca == null || c.ca >= caMin) &&
+      (!SECTORS[b.sector]?.section || (c.naf && sectionOf(c.naf) === SECTORS[b.sector].section)) &&
+      (!SECTORS[b.sector]?.naf || SECTORS[b.sector].naf.split(',').includes(c.naf)));
+    list = await finish(list, offers);
+    res.json({ results: list, total: list.length, page: 1, pages: 1, ftReady: true, offersSeen: offers.length, anonymous: offers.filter(o => !o.company && !o.siret).length, employers: byName.size });
+  }));
+
+  /* ----- Contact RSSI ----- */
+  const hunterKey = () => (process.env.HUNTER_API_KEY || '').trim();
+  const ROLE_RSSI = /\b(rssi|ciso|cso|ssi|s[ée]curit[ée] (des )?(syst[èe]mes? d'information|informatique|si)|information security|security officer|cyber ?s[ée]curit[ée]|cybersecurity|head of security|security manager|responsable s[ée]curit[ée])\b/i;
+  const ROLE_IT = /\b(dsi|cio|cto|directeur (des )?syst[èe]mes? d'information|directeur informatique|it director|head of it|directeur technique|responsable informatique|infrastructure|r[ée]seaux?)\b/i;
+
+  async function hasMx(domain) {
+    return cached('mx:' + domain, async () => {
+      try { return ((await dns.resolveMx(domain)) || []).length > 0; } catch (e) { if (e.code === 'ENOTFOUND' || e.code === 'ENODATA') return false; throw e; }
+    }).catch(() => false);
+  }
+  // Domaine email de la société : suggestion publique, puis contrôle qu'un serveur mail y répond.
+  async function findDomain(name, sigle) {
+    const clean = String(name || '').replace(/\(.*?\)/g, ' ').replace(/\s+/g, ' ').trim(); // « SOCIETE GENERALE (SG) » → « SOCIETE GENERALE »
+    const full = slug(norm(clean)), sig = slug(sigle);
+    // 1er mot distinctif : « CAPGEMINI TECHNOLOGY SERVICES » → « capgemini »
+    const first = slug(norm(clean).replace(/\b(SOCIETE|COMPAGNIE|CIE|BANQUE|CAISSE|TECHNOLOGY|TECHNOLOGIES|SERVICES|SOLUTIONS|SYSTEMS|SYSTEMES|CONSULTING|INTERNATIONAL|HOLDING|INDUSTRIES|PARTICIPATIONS)\b/g, ' ').trim().split(' ')[0]);
+    return cached('dom:' + full + ':' + sig, async () => {
+      let cands = [];
+      // Un domaine n'est retenu que s'il correspond nettement au nom : « societegenerale.fr » oui, « sgproof.com » non.
+      const fit = s => {
+        const label = s.domain.toLowerCase().split('.')[0].replace(/-/g, '');
+        if (label === full || (sig.length >= 3 && label === sig)) return 3;
+        if (norm(s.name) === norm(clean)) return 2;
+        if (first.length >= 4 && label === first) return 2;
+        if (full.length >= 5 && label.length >= 4 && (label.includes(full) || full.includes(label))) return 1;
+        return 0;
+      };
+      for (const query of [...new Set([clean, sig.length >= 3 ? sigle : '', first.length >= 4 && first !== full ? first : ''].filter(Boolean))]) {
+        try {
+          const r = await fetchJson('https://autocomplete.clearbit.com/v1/companies/suggest?query=' + encodeURIComponent(query), {}, 6000);
+          if (r.ok && Array.isArray(r.json)) cands.push(...r.json.filter(s => s.domain && fit(s) > 0).map(s => ({ domain: s.domain.toLowerCase(), source: 'suggestion Clearbit', fit: fit(s) })));
+        } catch {}
+      }
+      cands.sort((a, b) => (b.fit - a.fit) || (/\.fr$/.test(b.domain) - /\.fr$/.test(a.domain)) || (/\.com$/.test(b.domain) - /\.com$/.test(a.domain)));
+      // Ordre d'essai : suggestions sûres en .fr/.com, puis nom.fr / nom.com, puis le reste (domaines étrangers en dernier).
+      const strong = cands.filter(c => c.fit >= 2 && /\.(fr|com)$/.test(c.domain));
+      const guessed = [full, sig.length >= 3 ? sig : '', first.length >= 4 ? first : ''].filter(b => b && b.length >= 3)
+        .flatMap(b => [{ domain: b + '.fr', source: 'déduit du nom' }, { domain: b + '.com', source: 'déduit du nom' }]);
+      cands = [...strong, ...guessed, ...cands.filter(c => !strong.includes(c))];
+      cands = cands.filter((c, i) => cands.findIndex(x => x.domain === c.domain) === i);
+      for (const c of cands.slice(0, 10)) if (await hasMx(c.domain)) return c;
+      return null;
+    });
+  }
+
+  const PATTERNS = ['{first}.{last}', '{f}{last}', '{first}{last}', '{f}.{last}', '{first}', '{last}.{first}', '{first}_{last}', '{first}-{last}', '{last}'];
+  const applyPattern = (p, first, last, domain) => {
+    const f = slug(first), l = slug(last);
+    if (!f || !l) return '';
+    return p.replace('{first}', f).replace('{last}', l).replace('{f}', f[0]).replace('{l}', l[0]) + '@' + domain;
+  };
+  // Teste les adresses par le serveur mail (si SMTP_PROBE=true) : refuse-t-il une adresse inventée ? Accepte-t-il le candidat ?
+  async function probe(domain, cands) {
+    if (String(process.env.SMTP_PROBE).toLowerCase() !== 'true') return { note: 'non testée (sonde SMTP désactivée dans .env)' };
+    let mx;
+    try { mx = (await dns.resolveMx(domain)).sort((a, b) => a.priority - b.priority)[0]?.exchange; } catch { return { note: 'serveur mail introuvable' }; }
+    try {
+      const fake = await smtpProbe(mx, 'zz-' + Math.random().toString(36).slice(2, 10) + '@' + domain);
+      if (fake.ok) return { note: 'le serveur accepte toutes les adresses (catch-all) : impossible de confirmer' };
+      for (const c of cands.slice(0, 4)) {
+        const r = await smtpProbe(mx, c);
+        if (r.ok) return { confirmed: c, note: 'adresse acceptée par le serveur mail' };
+      }
+      return { note: 'aucune variante acceptée par le serveur mail' };
+    } catch (e) { return { note: 'sonde SMTP impossible (' + (e.message || 'délai dépassé') + ')' }; }
+  }
+
+  async function hunterDomain(domain) {
+    return cached('hd:' + domain, async () => {
+      const call = async extra => fetchJson('https://api.hunter.io/v2/domain-search?' + new URLSearchParams({ domain, limit: '10', api_key: hunterKey(), ...extra }), {}, 12000);
+      let r = await call({ department: 'it' });
+      if (r.status === 401) throw new Error('clé Hunter refusée (vérifie HUNTER_API_KEY)');
+      if (r.status === 429) throw new Error('quota Hunter atteint pour ce mois');
+      if (!r.ok) throw new Error('Hunter indisponible (erreur ' + r.status + ')');
+      let emails = r.json?.data?.emails || [];
+      const pattern = r.json?.data?.pattern || '';
+      if (!emails.some(e => ROLE_RSSI.test(e.position || ''))) { // personne côté IT avec un poste sécurité : on regarde la direction
+        const r2 = await call({ department: 'executive' });
+        if (r2.ok) emails = emails.concat(r2.json?.data?.emails || []);
+      }
+      return { pattern, emails };
+    }, v => !v.error);
+  }
+
+  app.post('/api/rssi', safe(async (req, res) => {
+    const b = req.body || {}, name = String(b.name || '').slice(0, 120), sigle = String(b.sigle || '').slice(0, 40);
+    const first = String(b.first || '').trim(), last = String(b.last || '').trim();
+    const out = { domain: '', domainSource: '', pattern: '', contacts: [], guess: null, hunter: hunterKey() ? '' : 'non configuré', notes: [] };
+    const q = name.replace(/\(.*?\)/g, ' ').replace(/\b(SA|SAS|SE|SARL)\b/g, '').replace(/\s+/g, ' ').trim();
+    const label = sigle.length >= 4 ? sigle : titleCase(q);
+    out.links = {
+      linkedin: 'https://www.linkedin.com/search/results/people/?keywords=' + encodeURIComponent('RSSI ' + label),
+      google: 'https://www.google.com/search?q=' + encodeURIComponent(`site:linkedin.com/in ("RSSI" OR "CISO" OR "responsable sécurité des systèmes d'information") "${label}"`),
+    };
+    let d = null;
+    const given = String(b.domain || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/.*$/, '');
+    if (given) d = (await hasMx(given)) ? { domain: given, source: 'saisi' } : null;
+    if (!d && given) out.notes.push('aucun serveur mail sur ' + given);
+    if (!d && !given) d = await findDomain(name, sigle);
+    if (!d) { out.notes.push('domaine email introuvable : saisis-le (ex. societe.fr)'); return res.json(out); }
+    out.domain = d.domain; out.domainSource = d.source;
+
+    if (hunterKey()) {
+      try {
+        const h = await hunterDomain(d.domain);
+        out.pattern = h.pattern;
+        out.contacts = h.emails.filter(e => e.value && e.type !== 'generic').map(e => ({
+          name: [e.first_name, e.last_name].filter(Boolean).join(' '), first: e.first_name || '', last: e.last_name || '',
+          position: e.position || '', email: e.value, confidence: e.confidence || 0,
+          verified: e.verification?.status === 'valid', linkedin: e.linkedin || '', sources: (e.sources || []).length,
+          kind: ROLE_RSSI.test(e.position || '') ? 'rssi' : ROLE_IT.test(e.position || '') ? 'it' : 'autre', source: 'Hunter.io (sources publiques : ' + (e.sources || []).length + ')',
+        })).sort((a, b) => ({ rssi: 0, it: 1, autre: 2 }[a.kind] - { rssi: 0, it: 1, autre: 2 }[b.kind]) || b.confidence - a.confidence).slice(0, 8);
+        if (!out.contacts.some(c => c.kind === 'rssi')) out.notes.push('aucun RSSI publié sur ' + d.domain + ' : cherche le nom sur LinkedIn puis saisis-le pour générer son email');
+      } catch (e) { out.hunter = e.message; }
+    }
+
+    if (first && last) { // nom saisi : on construit l'email
+      if (hunterKey() && !String(out.hunter).startsWith('clé')) {
+        try {
+          const r = await fetchJson('https://api.hunter.io/v2/email-finder?' + new URLSearchParams({ domain: d.domain, first_name: first, last_name: last, api_key: hunterKey() }), {}, 12000);
+          if (r.ok && r.json?.data?.email) out.guess = { email: r.json.data.email, confidence: r.json.data.score || 0, note: 'trouvé par Hunter (score ' + (r.json.data.score || 0) + '/100)', candidates: [r.json.data.email] };
+        } catch {}
+      }
+      if (!out.guess) {
+        const pats = out.pattern ? [out.pattern, ...PATTERNS.filter(p => p !== out.pattern)] : PATTERNS;
+        const cands = [...new Set(pats.map(p => applyPattern(p, first, last, d.domain)).filter(Boolean))];
+        const pr = await probe(d.domain, cands);
+        out.guess = { email: pr.confirmed || cands[0], confirmed: !!pr.confirmed, candidates: cands.slice(0, 5),
+          note: pr.confirmed ? pr.note : (out.pattern ? 'construit avec le format d\'adresse de la société (' + out.pattern + ')' : 'format le plus courant (prénom.nom), à confirmer') + ' — ' + pr.note };
+      }
+    }
+    res.json(out);
+  }));
+
+  return { ftReady, hunterReady: () => !!hunterKey() };
+}
+
+const SECTION_OF = [[1, 3, 'A'], [5, 9, 'B'], [10, 33, 'C'], [35, 35, 'D'], [36, 39, 'E'], [41, 43, 'F'], [45, 47, 'G'], [49, 53, 'H'], [55, 56, 'I'], [58, 63, 'J'], [64, 66, 'K'], [68, 68, 'L'], [69, 75, 'M'], [77, 82, 'N'], [84, 84, 'O'], [85, 85, 'P'], [86, 88, 'Q'], [90, 93, 'R'], [94, 96, 'S'], [97, 98, 'T'], [99, 99, 'U']];
+function sectionOf(naf) { const d = parseInt(naf, 10); return (SECTION_OF.find(([a, b]) => d >= a && d <= b) || [])[2] || ''; }
