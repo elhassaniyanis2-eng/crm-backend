@@ -88,3 +88,9 @@ Chaque premier message envoyé crée une fiche dans `pipeline.json` (dans `DATA_
 - **Relances** : relance 1 après 4 jours sans réponse, relance 2 six jours plus tard, puis plus rien (délais et textes modifiables dans « Réglages des relances »). Elles partent en réponse au premier message, dans le même fil, avec le message initial cité. Elles s'arrêtent dès que le statut n'est plus « contacté » ou « relancé 1 fois ».
 - **Envoi** : bouton « Envoyer les relances dues » (1 message toutes les 30 secondes), ou relances automatiques à activer dans les réglages — vérifiées toutes les 15 minutes, du lundi au vendredi de 9 h à 18 h (heure de Paris), tant que l'outil est lancé.
 - **Garde-fous** : aucune relance si un modèle contient encore un passage `[entre crochets]` ou si `SENDER_IDENTITY` est celle d'exemple ; l'envoi automatique de campagne ignore les adresses déjà présentes dans le pipeline.
+
+## Mémoire des formats d'email (gratuit, sans limite)
+
+Chaque adresse nominative connue apprend le format de son domaine (`prenom.nom`, `pnom`, `p.nom`…) : contacts du fichier importé (colonnes contact + email), adresses saisies, emails envoyés, résultats Hunter. Quand l'outil construit l'email d'un RSSI dont tu as saisi le nom, il utilise le format appris pour cette société. Les formats sont gardés dans `formats-email.json` (dans `DATA_DIR` s'il est défini, jamais publié sur Git).
+
+Il n'existe pas de service gratuit et illimité qui donne le nom d'un RSSI : pour le nom, utilise Hunter (25 recherches par mois), ou LinkedIn via les liens de la fiche.

@@ -48,6 +48,7 @@ export function registerPipeline(app, { safe, file, deliver, unsubscribed, ident
     const k = key(to);
     const c = db.contacts[k] || (db.contacts[k] = { email: k, status: '', history: [], ids: [], note: '' });
     for (const f of ['company', 'person', 'title']) if (meta?.[f]) c[f] = String(meta[f]).slice(0, 160);
+    if (meta?.note && !c.note) c.note = String(meta.note).slice(0, 2000); // la note de la vérification suit le contact
     const now = Date.now();
     if (!c.status || ACTIVE.has(c.status) || c.status === 'relance2') { // nouvelle séquence ; on ne touche pas aux contacts qui ont répondu
       c.status = 'contacte'; c.firstSubject = subject; c.firstText = String(text || '').slice(0, 3000); c.firstAt = now; c.ids = [];

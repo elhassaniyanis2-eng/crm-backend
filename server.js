@@ -490,7 +490,7 @@ app.post('/api/verify-phone', (req, res) => {
 });
 
 /* ---------- Prospection RSSI (voir prospection.js) ---------- */
-const pros = registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFFECTIF });
+const pros = registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFFECTIF, formatsFile: (process.env.DATA_DIR ? process.env.DATA_DIR.replace(/\/+$/, '') + '/' : '') + 'formats-email.json' });
 app.get('/api/prospects/sectors', (req, res) => res.json(Object.fromEntries(Object.entries(SECTORS).map(([k, v]) => [k, v.label]))));
 
 /* ---------- Envoi SMTP (contrôlé, message par message) ---------- */
@@ -605,6 +605,7 @@ app.post('/api/send', safe(async (req, res) => {
   const r = await deliver({ to, subject, text });
   if (!r.ok) { autoSent.delete(to); return res.status(r.status || 500).json({ error: r.error }); } // rien n'est parti : l'adresse reste disponible
   pipe.recordSend(to, req.body?.meta, subject, text, r.id);
+  if (req.body?.meta?.person) pros.learn(to, req.body.meta.person, 'envoi'); // l'adresse envoyée apprend le format de son domaine
   res.json({ ok: true, id: r.id });
 }));
 

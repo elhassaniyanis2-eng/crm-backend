@@ -8,6 +8,7 @@
    - Domaine email de la société : suggestion publique Clearbit, puis contrôle du serveur mail (MX).
    Aucune page LinkedIn n'est lue automatiquement (interdit par ses conditions) : l'outil donne des liens de recherche. */
 import dns from 'node:dns/promises';
+import fs from 'node:fs';
 
 const RE_API = 'https://recherche-entreprises.api.gouv.fr/search';
 const BODACC = 'https://bodacc-datadila.opendatasoft.com/api/explore/v2.1/catalog/datasets/annonces-commerciales/records';
@@ -46,7 +47,7 @@ const norm = s => strip(s).toUpperCase().replace(/[^A-Z0-9]+/g, ' ')
 const slug = s => strip(s).toLowerCase().replace(/[^a-z]/g, '');
 const titleCase = s => String(s || '').toLowerCase().replace(/(^|[\s\-'])\p{L}/gu, c => c.toUpperCase());
 
-export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFFECTIF }) {
+export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFFECTIF, formatsFile }) {
   const fetchJson = async (url, opts = {}, ms = 10000) => {
     const r = await fetch(url, { ...opts, signal: AbortSignal.timeout(ms) });
     const text = await r.text();
@@ -237,7 +238,7 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
   const ROLE_IT = /\b(dsi|cio|cto|directeur (des )?syst[èe]mes? d'information|directeur informatique|it director|head of it|directeur technique|responsable informatique|infrastructure|r[ée]seaux?)\b/i;
 
   async function hasMx(domain) {
-    return cached('mx:' + domain, async () => {
+    return cached('mxok:' + domain, async () => { // clé distincte du cache « mx: » de la vérification d'email (qui y range la liste des serveurs)
       try { return ((await dns.resolveMx(domain)) || []).length > 0; } catch (e) { if (e.code === 'ENOTFOUND' || e.code === 'ENODATA') return false; throw e; }
     }).catch(() => false);
   }
@@ -282,6 +283,48 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
     if (!f || !l) return '';
     return p.replace('{first}', f).replace('{last}', l).replace('{f}', f[0]).replace('{l}', l[0]) + '@' + domain;
   };
+  /* ----- Mémoire des formats d'adresse (gratuit, illimité) -----
+     Chaque adresse nominative connue (fichier importé, saisie, envoi, Hunter) apprend le format de son domaine :
+     prenom.nom, pnom, prenom… Les emails construits ensuite pour ce domaine utilisent le format appris. */
+  let FORMATS = null;
+  const formats = () => {
+    if (!FORMATS) { try { FORMATS = JSON.parse(fs.readFileSync(formatsFile, 'utf8')); } catch { FORMATS = {}; } }
+    return FORMATS;
+  };
+  const saveFormats = () => {
+    try { const dir = formatsFile.includes('/') ? formatsFile.replace(/\/[^/]+$/, '') : ''; if (dir) fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(formatsFile + '.tmp', JSON.stringify(FORMATS, null, 1)); fs.renameSync(formatsFile + '.tmp', formatsFile); } catch {}
+  };
+  // Retrouve le format d'une adresse à partir du nom de la personne (essaie aussi l'ordre « Nom Prénom »).
+  function inferPattern(email, person) {
+    const [local, domain] = String(email || '').toLowerCase().split('@');
+    const words = String(person || '').trim().split(/\s+/).filter(Boolean);
+    if (!local || !domain || words.length < 2) return null;
+    const tries = [[words[0], words.slice(1).join(' ')], [words[words.length - 1], words.slice(0, -1).join(' ')]];
+    const flat = local.replace(/-/g, '');
+    for (const [f, l] of tries) for (const p of PATTERNS) {
+      const cand = applyPattern(p, f, l, domain).split('@')[0];
+      if (cand && (cand === local || (!p.includes('-') && cand === flat))) return { domain, pattern: p };
+    }
+    return null;
+  }
+  function learn(email, person, source) {
+    const r = inferPattern(email, person);
+    if (!r || r.pattern === '{first}' || r.pattern === '{last}') return false; // un prénom seul ne suffit pas à fixer un format
+    const db = formats(), cur = db[r.domain];
+    if (cur && cur.pattern === r.pattern) { cur.count = (cur.count || 1) + 1; cur.at = Date.now(); }
+    else if (!cur || (cur.count || 1) <= 1 || source === 'Hunter') db[r.domain] = { pattern: r.pattern, count: 1, source, at: Date.now() };
+    else return false; // format déjà confirmé plusieurs fois : une adresse isolée ne le remplace pas
+    saveFormats();
+    return true;
+  }
+  app.post('/api/formats/learn', (req, res) => {
+    const items = Array.isArray(req.body?.items) ? req.body.items.slice(0, 2000) : [];
+    let n = 0;
+    for (const it of items) if (learn(it.email, it.person, 'fichier ou saisie')) n++;
+    res.json({ learned: n, domains: Object.keys(formats()).length });
+  });
+
   // Teste les adresses par le serveur mail (si SMTP_PROBE=true) : refuse-t-il une adresse inventée ? Accepte-t-il le candidat ?
   async function probe(domain, cands) {
     if (String(process.env.SMTP_PROBE).toLowerCase() !== 'true') return { note: 'non testée (sonde SMTP désactivée dans .env)' };
@@ -327,16 +370,23 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
     };
     let d = null;
     const given = String(b.domain || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/.*$/, '');
-    if (given) d = (await hasMx(given)) ? { domain: given, source: 'saisi' } : null;
+    if (given) d = (await hasMx(given)) ? { domain: given, source: "repris de l'email de la ligne ou saisi" } : null;
     if (!d && given) out.notes.push('aucun serveur mail sur ' + given);
     if (!d && !given) d = await findDomain(name, sigle);
+    // Domaine déjà vu dans tes contacts pour la même société (ex. decathlon.com connu, decathlon.fr deviné) : on garde celui qui est prouvé.
+    if (d && !given && !formats()[d.domain]) {
+      const label = d.domain.split('.')[0], seen = Object.keys(formats()).find(k => k.split('.')[0] === label);
+      if (seen) d = { domain: seen, source: 'domaine déjà vu dans tes contacts' };
+    }
     if (!d) { out.notes.push('domaine email introuvable : saisis-le (ex. societe.fr)'); return res.json(out); }
     out.domain = d.domain; out.domainSource = d.source;
 
+    if (!out.pattern && formats()[d.domain]) { const k = formats()[d.domain]; out.pattern = k.pattern; out.patternSource = k.source === 'Hunter' ? 'Hunter' : 'appris sur ' + k.count + ' adresse' + (k.count > 1 ? 's' : ''); }
     if (hunterKey()) {
       try {
         const h = await hunterDomain(d.domain);
         out.pattern = h.pattern;
+        if (h.pattern && !/[{]l[}]|[{]f[}]\.?[{]l[}]/.test(h.pattern)) { const db = formats(); if (!db[d.domain] || db[d.domain].source !== 'Hunter') { db[d.domain] = { pattern: h.pattern, count: 1, source: 'Hunter', at: Date.now() }; saveFormats(); } }
         out.contacts = h.emails.filter(e => e.value && e.type !== 'generic').map(e => ({
           name: [e.first_name, e.last_name].filter(Boolean).join(' '), first: e.first_name || '', last: e.last_name || '',
           position: e.position || '', email: e.value, confidence: e.confidence || 0,
@@ -351,21 +401,23 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
       if (hunterKey() && !String(out.hunter).startsWith('clé')) {
         try {
           const r = await fetchJson('https://api.hunter.io/v2/email-finder?' + new URLSearchParams({ domain: d.domain, first_name: first, last_name: last, api_key: hunterKey() }), {}, 12000);
-          if (r.ok && r.json?.data?.email) out.guess = { email: r.json.data.email, confidence: r.json.data.score || 0, note: 'trouvé par Hunter (score ' + (r.json.data.score || 0) + '/100)', candidates: [r.json.data.email] };
+          if (r.ok && r.json?.data?.email) { out.guess = { email: r.json.data.email, confidence: r.json.data.score || 0, note: 'trouvé par Hunter (score ' + (r.json.data.score || 0) + '/100)', candidates: [r.json.data.email] }; learn(r.json.data.email, first + ' ' + last, 'Hunter'); }
         } catch {}
       }
       if (!out.guess) {
+        const known = formats()[d.domain];
+        if (!out.pattern && known) { out.pattern = known.pattern; out.patternSource = known.source === 'Hunter' ? 'Hunter' : 'appris sur ' + known.count + ' adresse' + (known.count > 1 ? 's' : '') + ' connue' + (known.count > 1 ? 's' : ''); }
         const pats = out.pattern ? [out.pattern, ...PATTERNS.filter(p => p !== out.pattern)] : PATTERNS;
         const cands = [...new Set(pats.map(p => applyPattern(p, first, last, d.domain)).filter(Boolean))];
         const pr = await probe(d.domain, cands);
         out.guess = { email: pr.confirmed || cands[0], confirmed: !!pr.confirmed, candidates: cands.slice(0, 5),
-          note: pr.confirmed ? pr.note : (out.pattern ? 'construit avec le format d\'adresse de la société (' + out.pattern + ')' : 'format le plus courant (prénom.nom), à confirmer') + ' — ' + pr.note };
+          note: pr.confirmed ? pr.note : (out.pattern ? 'construit avec le format d\'adresse de la société (' + out.pattern + (out.patternSource ? ', ' + out.patternSource : '') + ')' : 'format le plus courant (prénom.nom), à confirmer') + ' — ' + pr.note };
       }
     }
     res.json(out);
   }));
 
-  return { ftReady, hunterReady: () => !!hunterKey() };
+  return { ftReady, hunterReady: () => !!hunterKey(), learn };
 }
 
 const SECTION_OF = [[1, 3, 'A'], [5, 9, 'B'], [10, 33, 'C'], [35, 35, 'D'], [36, 39, 'E'], [41, 43, 'F'], [45, 47, 'G'], [49, 53, 'H'], [55, 56, 'I'], [58, 63, 'J'], [64, 66, 'K'], [68, 68, 'L'], [69, 75, 'M'], [77, 82, 'N'], [84, 84, 'O'], [85, 85, 'P'], [86, 88, 'Q'], [90, 93, 'R'], [94, 96, 'S'], [97, 98, 'T'], [99, 99, 'U']];

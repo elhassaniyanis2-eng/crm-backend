@@ -208,7 +208,8 @@
     <div class="toolbar">
       <button class="btn" id="verify">Vérifier tout</button>
       <button class="btn ghost hidden" id="stop">Arrêter</button>
-      <input class="grow" id="search" type="search" placeholder="Rechercher une entreprise, un email, un numéro…">
+      <input class="grow" id="search" type="search" placeholder="Rechercher une entreprise, un email, un numéro, une note…">
+      <label class="check" style="margin:0" title="Pour chaque société sans contact nominatif : cherche le RSSI (nom, prénom, poste, email). Avec une clé Hunter, 1 à 2 recherches par société."><input type="checkbox" id="autoRssi" checked> Chercher le RSSI</label>
       <button class="btn ghost" id="export">Exporter en CSV</button>
     </div>
     <div id="progBox" class="hidden"><div class="progress"><i id="bar"></i></div><div id="prog"></div></div>
@@ -373,6 +374,7 @@ function preview(){
       company:chosen};
   });
   appendExtra();
+  ROWS.forEach(x=>{if(x.note==null)x.note=NOTES[noteKey(x)]||"";});
   const nb=k=>ROWS.filter(x=>x[k]).length,pl=(n,w)=>n+" "+w+(n>1?"s":"");
   render();$("vStatus").textContent="✓ "+(SRC?SRC+" — ":"")+pl(ROWS.length,"contact")+" : "+pl(nb("rawEmail"),"email")+", "+pl(nb("rawPhone"),"téléphone")+", "+pl(nb("company"),"entreprise")+(nb("rawSiren")?", "+pl(nb("rawSiren"),"SIREN"):"")+(nb("person")?", "+pl(nb("person"),"nom")+" de personne":"")+(nb("title")?", "+pl(nb("title"),"poste"):"")+" reconnus.";
 }
@@ -386,15 +388,41 @@ let BUSY=false,STOP=false,SRC="",FILTER="all";const OPEN=new Set();
 const post=async(url,body)=>{const r=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});if(r.status===401){location.href="/login";throw new Error("session expirée");}if(!r.ok)throw new Error("erreur "+r.status);return (await r.json()).results||[];};
 async function verifyOne(x){
   const cE=$("cEmail").value,cP=$("cPhone").value,cC=$("cCompany").value,country=($("country").value||"FR").toUpperCase();
-  const [cv,ev,pv]=await Promise.all([
+  const [cv,pv]=await Promise.all([
     cC&&(x.company||x.rawSiren)?post("/api/verify-company",{companies:[{name:x.company,siren:x.rawSiren,hint:x.hint,email:cE?x.rawEmail:"",person:x.person,title:x.title}]}):[],
-    cE&&x.rawEmail?post("/api/verify-email",{emails:[x.rawEmail]}):[],
     cP&&x.rawPhone?post("/api/verify-phone",{phones:[x.rawPhone],country}):[]]);
   x.co=cC&&(x.company||x.rawSiren)?(cv[0]||{status:"à confirmer",reason:"pas de réponse du serveur"}):null;
+  // Contact RSSI : cherché quand la ligne n'a pas de personne ou seulement une adresse générique (contact@…).
+  if($("autoRssi").checked&&x.co&&x.co.status!=="fermée"&&x.co.status!=="introuvable"&&cE!=="")await findRssi(x).catch(e=>{x.rssiErr=e.message;});
+  const ev=cE&&x.rawEmail?await post("/api/verify-email",{emails:[x.rawEmail]}):[];
   x.email=cE&&x.rawEmail?(ev[0]||{email:x.rawEmail,status:"à vérifier",reason:"pas de réponse du serveur"}):null;
   x.phone=cP&&x.rawPhone?(pv[0]||{phone:x.rawPhone,status:"à vérifier",reason:""}):null;
   x.done=true;
 }
+// ---------- Recherche du RSSI d'une ligne ----------
+const GENERIC_MAIL=/^(contact|info|infos|hello|bonjour|commercial|direction|admin|administration|accueil|support|sav|rh|recrutement|service|office|team|equipe|mail|secretariat|compta)[.\d_-]*@/i;
+const PUBLIC_DOM=/@(gmail|googlemail|yahoo|ymail|hotmail|outlook|live|msn|orange|wanadoo|free|sfr|neuf|laposte|bbox|icloud|me|gmx|aol|proton|protonmail)\./i;
+const needRssi=x=>!x.person||!x.rawEmail||GENERIC_MAIL.test(x.rawEmail);
+async function findRssi(x){
+  if(!needRssi(x))return;
+  const needEmail=!x.rawEmail||GENERIC_MAIL.test(x.rawEmail),parts=String(x.person||"").trim().split(/\s+/).filter(Boolean);
+  const dom=x.rawEmail&&!PUBLIC_DOM.test(x.rawEmail)?x.rawEmail.split("@")[1]:"";
+  const r=await pPost("/api/rssi",{name:(x.co&&x.co.official)||x.company,siren:(x.co&&x.co.siren)||x.rawSiren,domain:dom,
+    first:needEmail&&parts.length>1?parts[0]:"",last:needEmail&&parts.length>1?parts.slice(1).join(" "):""});
+  x.rssi=r;x.rssiErr="";
+  const cs=r.contacts||[],best=cs.find(c=>c.kind==="rssi")||cs.find(c=>c.kind==="it");
+  if(best&&!x.person&&needEmail){useContact(x,best);}
+  else if(r.guess&&needEmail){x.prevEmail=x.rawEmail;x.rawEmail=r.guess.email;x.found={kind:"guess",source:"email déduit du nom et du format de "+r.domain+" — "+r.guess.note};}
+}
+function useContact(x,c){
+  if(x.rawEmail&&x.rawEmail.toLowerCase()!==c.email.toLowerCase())x.prevEmail=x.rawEmail;
+  x.person=c.name;x.title=c.position;x.rawEmail=c.email;
+  x.found={kind:c.kind,source:c.source+" · confiance "+c.confidence+"/100"+(c.verified?" · adresse vérifiée":"")};
+}
+// ---------- Notes (gardées dans ce navigateur, par société) ----------
+let NOTES={};try{NOTES=JSON.parse(localStorage.getItem("crm_notes")||"{}");}catch{}
+const noteKey=x=>(x.company||"").trim().toLowerCase()||(x.rawEmail||"").toLowerCase();
+function saveNote(x){const k=noteKey(x);if(!k)return;if(x.note)NOTES[k]=x.note;else delete NOTES[k];try{localStorage.setItem("crm_notes",JSON.stringify(NOTES));}catch{}}
 // Page ouverte comme fichier (aperçu) et non via le serveur : aucun appel au serveur n'est possible.
 const OFFLINE=!/^https?:$/.test(location.protocol);
 if(OFFLINE)$("offline").classList.remove("hidden");
@@ -404,6 +432,9 @@ async function verifyRows(list){
   if(BUSY||!list.length)return;
   BUSY=true;STOP=false;let n=0,err="";
   const many=list.length>1;
+  // Apprend le format d'adresse de chaque domaine à partir des contacts nominatifs déjà connus (gratuit, sans limite).
+  const known=ROWS.filter(x=>x.person&&x.rawEmail&&!GENERIC_MAIL.test(x.rawEmail)&&!PUBLIC_DOM.test(x.rawEmail)).map(x=>({email:x.rawEmail,person:x.person}));
+  if(known.length)await post("/api/formats/learn",{items:known}).catch(()=>{});
   if(many){$("progBox").classList.remove("hidden");$("bar").style.width="0";$("prog").textContent="Vérification… 0 / "+list.length;}
   render();
   // Plusieurs contacts vérifiés en même temps ; le serveur régule lui-même le débit vers l'annuaire.
@@ -424,7 +455,13 @@ async function verifyRows(list){
   if(err)toast("Vérification interrompue : "+err+". Le serveur est-il toujours lancé ?","bad");
   else if(many&&!STOP){const c=counts();toast("Vérification terminée : "+c.ok+" OK, "+c.warn+" à contrôler, "+c.bad+" problème"+(c.bad>1?"s":"")+".","ok");}
 }
-$("verify").onclick=()=>verifyRows(ROWS.filter(x=>!x.done));
+$("verify").onclick=()=>{
+  const list=ROWS.filter(x=>!x.done),n=$("autoRssi").checked?list.filter(x=>(x.company||x.rawSiren)&&needRssi(x)).length:0;
+  if(n&&CONFIG.hunterReady&&!confirm("Chercher le RSSI de "+n+" société"+(n>1?"s":"")+" ?\nCela utilise jusqu'à "+n*2+" recherches Hunter (offre gratuite : 25 par mois).\n\nAnnuler = vérifier sans chercher le RSSI."))$("autoRssi").checked=false;
+  verifyRows(list);
+};
+try{$("autoRssi").checked=localStorage.getItem("crm_autorssi")!=="0";}catch{}
+$("autoRssi").onchange=()=>{try{localStorage.setItem("crm_autorssi",$("autoRssi").checked?"1":"0");}catch{}};
 $("stop").onclick=()=>{STOP=true;$("stop").disabled=true;};
 
 // ---------- État d'un contact ----------
@@ -454,6 +491,9 @@ function tags(x){
   const ct=x.done&&x.co&&x.co.contact,ml=x.done&&x.co&&x.co.mailLink;
   if(ct&&ct.role)t.push(B(ct.match==="sure"?"b-ok":"b-warn",esc(ct.role)+(ct.match==="sure"?"":" (à confirmer)")));
   else if(ct&&ct.match==="none")t.push(B("b-wait","Poste à vérifier"));
+  if(x.found)t.push(B(x.found.kind==="rssi"?"b-ok":"b-warn",x.found.kind==="rssi"?"RSSI trouvé":x.found.kind==="it"?"Contact IT trouvé":"Email déduit"));
+  else if(x.done&&x.rssi&&needRssi(x))t.push(B("b-wait","RSSI à trouver"));
+  if(x.note)t.push(B("b-wait","Note"));
   if(ml&&ml.kind==="ok")t.push(B("b-ok","Email de la société"));
   else if(ml&&ml.kind==="diff")t.push(B("b-warn","Email ≠ société"));
   return t.join("");
@@ -481,6 +521,20 @@ function more(x){
     +(li?`<span class="k">Vérifier le poste :</span><div class="links">${li}</div>`:"")}</div></div>`);
   if(x.rawEmail)blocks.push(`<div class="blk"><h4>Email</h4><div><span class="pill">${esc(x.rawEmail)}</span><br>${!x.done?'<span class="k">Pas encore vérifié.</span>':x.email?esc(cap(x.email.reason)):""}${x.done&&c&&c.mailLink&&c.mailLink.note?"<br>"+esc(cap(c.mailLink.note)):""}</div></div>`);
   if(x.rawPhone)blocks.push(`<div class="blk"><h4>Téléphone</h4><div><span class="pill">${esc((x.phone&&x.phone.e164)||x.rawPhone)}</span><br>${!x.done?'<span class="k">Pas encore vérifié.</span>':x.phone?esc(x.phone.reason.charAt(0).toUpperCase()+x.phone.reason.slice(1)):""}</div></div>`);
+  const r=x.rssi;
+  if(r||x.rssiErr)blocks.push(`<div class="blk"><h4>Recherche du RSSI</h4><div>${x.rssiErr?`<span style="color:var(--bad)">${esc(x.rssiErr)}</span><br>`:""}${r?kv("Domaine email :",r.domain?r.domain+" ("+r.domainSource+")":"introuvable")+kv("Format des adresses :",r.pattern)
+    +(r.patternSource?kv("Format appris :",r.patternSource):"")+(x.found?kv("Trouvé :",x.found.source):"")+(x.prevEmail?kv("Remplace :",x.prevEmail):"")
+    +(r.hunter&&r.hunter!=="non configuré"?`<span style="color:var(--bad)">${esc(cap(r.hunter))}</span><br>`:"")
+    +(r.contacts||[]).map((c,k)=>`<div class="ct" style="cursor:default"><span><b>${esc(c.name||"Nom inconnu")}</b> — ${esc(c.position||"poste non publié")}<br><span class="pill">${esc(c.email)}</span> <span class="k">· ${c.confidence}/100</span></span><button class="btn ghost small" data-act="use" data-k="${k}" style="margin-left:auto">Utiliser</button></div>`).join("")
+    +(r.notes||[]).map(n=>`<span class="k">${esc(cap(n))}</span><br>`).join("")
+    +(!r.contacts||!r.contacts.length?'<span class="k">Aucun contact publié automatiquement'+(r.hunter==="non configuré"?" (clé Hunter absente)":"")+'. Trouve le nom sur LinkedIn, saisis-le ci-contre et enregistre : l\'email sera construit automatiquement.</span>':"")
+    +(r.links?`<div class="links">${lk(r.links.linkedin,"Chercher le RSSI sur LinkedIn")}${lk(r.links.google,"Google")}</div>`:""):""}</div></div>`);
+  blocks.push(`<div class="blk"><h4>Modifier · Note</h4><div><div class="mini" style="margin-top:0">
+    <input class="full" data-e="company" placeholder="Entreprise" value="${esc(x.company)}">
+    <input data-e="person" placeholder="Prénom Nom du contact" value="${esc(x.person)}"><input data-e="title" placeholder="Poste (ex. RSSI)" value="${esc(x.title)}">
+    <input data-e="rawEmail" placeholder="Email" value="${esc(x.rawEmail)}"><input data-e="rawPhone" placeholder="Téléphone" value="${esc(x.rawPhone)}">
+    <textarea class="full" data-e="note" style="font-family:inherit;font-size:13px;min-height:64px" placeholder="Note (ex. RSSI en poste depuis 2023, rappeler en janvier…)">${esc(x.note||"")}</textarea></div>
+    <div class="links"><button class="btn small" data-act="save">Enregistrer</button><span class="k" style="align-self:center">Une modification de l'entreprise, du contact, de l'email ou du téléphone relance la vérification de la ligne.</span></div></div></div>`);
   return blocks.join("")||'<div class="blk"><div class="k">Rien à afficher pour cette ligne.</div></div>';
 }
 // Une fiche contact. Les détails ne sont construits que si la fiche est ouverte (liste plus légère).
@@ -517,7 +571,7 @@ function renderHead(){
 function render(){
   renderHead();
   const q=$("search").value.trim().toLowerCase();
-  const shown=ROWS.filter(x=>(FILTER==="all"||state(x)===FILTER)&&(!q||[x.company,x.rawEmail,x.rawPhone,x.rawSiren,x.person,x.title,x.co&&x.co.official].some(v=>v&&String(v).toLowerCase().includes(q))));
+  const shown=ROWS.filter(x=>(FILTER==="all"||state(x)===FILTER)&&(!q||[x.company,x.rawEmail,x.rawPhone,x.rawSiren,x.person,x.title,x.note,x.co&&x.co.official].some(v=>v&&String(v).toLowerCase().includes(q))));
   $("todo").innerHTML=shown.length?shown.map(itemHTML).join(""):`<div class="empty">Aucun contact ne correspond${q?" à « "+esc(q)+" »":""}.</div>`;
   fillTo();
 }
@@ -535,8 +589,24 @@ $("todo").onclick=e=>{
   const it=e.target.closest(".item");if(!it)return;
   const i=+it.dataset.i,x=ROWS.find(r=>r.i===i),act=(e.target.closest("[data-act]")||{dataset:{}}).dataset.act;
   if(act==="verify"){verifyRows([x]);return;}
+  if(act==="use"){const c=x.rssi&&x.rssi.contacts&&x.rssi.contacts[+e.target.closest("[data-act]").dataset.k];if(!c)return;useContact(x,c);x.done=false;verifyRows([x]);toast(c.name+" retenu pour "+(x.company||"cette ligne")+".","ok");return;}
+  if(act==="save"){
+    if(BUSY){toast("Attends la fin de la vérification en cours.","bad");return;}
+    const v=f=>(it.querySelector('[data-e="'+f+'"]')||{value:""}).value.trim();
+    const changed=["company","person","title","rawEmail","rawPhone"].filter(f=>v(f)!==(x[f]||""));
+    const oldKey=noteKey(x);
+    changed.forEach(f=>x[f]=v(f));
+    if(changed.includes("company"))x.rawSiren="";
+    if(changed.includes("rawEmail")||changed.includes("person")){x.found=null;x.prevEmail="";}
+    x.note=it.querySelector('[data-e="note"]').value.trim();
+    if(oldKey!==noteKey(x)){delete NOTES[oldKey];}
+    saveNote(x);
+    if(changed.some(f=>f!=="title")){x.done=false;x.rssi=null;verifyRows([x]);toast("Modifications enregistrées : vérification relancée.","ok");}
+    else{paintRow(x);fillTo();toast(changed.length?"Modifications enregistrées.":"Note enregistrée.","ok");}
+    return;
+  }
   if(act==="write"){fillTo();$("to").value=x.rawEmail;showRecap();$("sendCard").scrollIntoView({behavior:"smooth",block:"start"});setTimeout(()=>$($("subject").value?"body":"subject").focus(),350);return;}
-  if(e.target.closest("a"))return; // lien Pappers / societe.com / LinkedIn : on ne replie pas la fiche
+  if(e.target.closest("a,input,textarea,button:not(.chev)"))return; // liens et champs de modification : on ne replie pas la fiche
   if(window.getSelection&&String(window.getSelection()))return; // on laisse copier du texte sans replier la fiche
   OPEN.has(i)?OPEN.delete(i):OPEN.add(i);it.classList.toggle("open");
   const m=it.querySelector(".item-more");if(OPEN.has(i)&&!m.firstChild)m.innerHTML=more(x);
@@ -545,12 +615,12 @@ $("todo").onclick=e=>{
 // ---------- Export des résultats ----------
 $("export").onclick=()=>{
   const cell=v=>{v=v==null?"":String(v);return /[";\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;};
-  const head=["entreprise","email","statut_email","telephone","statut_telephone","statut_societe","detail_societe","nom_officiel","siren","siege","bilan","contact","poste_indique","poste_registre","detail_poste","lien_email_societe","dirigeants","effectif","lien_pappers","lien_societe_com","source"];
+  const head=["entreprise","email","statut_email","telephone","statut_telephone","statut_societe","detail_societe","nom_officiel","siren","siege","bilan","contact","poste_indique","poste_registre","detail_poste","lien_email_societe","dirigeants","effectif","lien_pappers","lien_societe_com","source","contact_trouve_par","note"];
   const lab={ok:"OK",warn:"à contrôler",bad:"problème",wait:"non vérifié"};
   const lines=ROWS.map(x=>[x.company,x.rawEmail,x.email?(x.email.status==="invalide"?"invalide":"vérifié"):"",(x.phone&&x.phone.e164)||x.rawPhone,x.phone?(x.phone.status==="invalide"?"invalide":"vérifié"):"",
     x.co?x.co.status:"",x.co?x.co.reason:"",x.co?x.co.official:"",(x.co&&x.co.siren)||x.rawSiren,x.co?x.co.address:"",lab[state(x)],
     x.person||(x.co&&x.co.contact&&x.co.contact.role&&x.co.contact.name)||"",x.title,x.co&&x.co.contact?x.co.contact.role:"",x.co&&x.co.contact?x.co.contact.note:"",x.co&&x.co.mailLink?x.co.mailLink.note:"",
-    x.co?(x.co.leaders||[]).map(l=>l.name+(l.role?" ("+l.role+")":"")).join(", "):"",x.co&&x.co.extra?x.co.extra.effectif:"",x.co&&x.co.links?x.co.links.pappers:"",x.co&&x.co.links?x.co.links.societe:"",x.source||(SRC?"fichier "+SRC:"import")].map(cell).join(";"));
+    x.co?(x.co.leaders||[]).map(l=>l.name+(l.role?" ("+l.role+")":"")).join(", "):"",x.co&&x.co.extra?x.co.extra.effectif:"",x.co&&x.co.links?x.co.links.pappers:"",x.co&&x.co.links?x.co.links.societe:"",x.source||(SRC?"fichier "+SRC:"import"),x.found?x.found.source:"",x.note||""].map(cell).join(";"));
   const blob=new Blob(["﻿"+head.join(";")+"\n"+lines.join("\n")],{type:"text/csv;charset=utf-8"});
   const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="contacts-verifies.csv";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
   toast("Fichier « contacts-verifies.csv » téléchargé.","ok");
@@ -607,7 +677,7 @@ async function sendOne(to,subject,text,auto){
   let ok=false,detail="",status=0;
   try{
     const x=ROWS.find(r=>r.rawEmail&&r.rawEmail.toLowerCase()===to.toLowerCase());
-    const meta=x?{company:x.company||(x.co&&x.co.official)||"",person:x.person||(x.co&&x.co.contact&&x.co.contact.role&&x.co.contact.name)||"",title:x.title||""}:{};
+    const meta=x?{company:x.company||(x.co&&x.co.official)||"",person:x.person||(x.co&&x.co.contact&&x.co.contact.role&&x.co.contact.name)||"",title:x.title||"",note:x.note||""}:{};
     const r=await fetch("/api/send",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({to,subject,text,auto:!!auto,meta})});
     const j=await r.json().catch(()=>({}));
     status=r.status;ok=r.ok;detail=ok?(j.id||""):(j.error||("erreur "+r.status));
