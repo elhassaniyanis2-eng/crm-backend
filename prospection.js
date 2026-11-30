@@ -9,6 +9,8 @@
    Aucune page LinkedIn n'est lue automatiquement (interdit par ses conditions) : l'outil donne des liens de recherche. */
 import dns from 'node:dns/promises';
 import fs from 'node:fs';
+import os from 'node:os';
+import { execFile } from 'node:child_process';
 
 const RE_API = 'https://recherche-entreprises.api.gouv.fr/search';
 const BODACC = 'https://bodacc-datadila.opendatasoft.com/api/explore/v2.1/catalog/datasets/annonces-commerciales/records';
@@ -237,8 +239,12 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
   const braveKey = () => (process.env.BRAVE_API_KEY || '').trim();
   // Services de recherche web, dans l'ordre de préférence : le premier configuré est utilisé.
   const env = k => (process.env[k] || '').trim();
+  // Outil Tavily en ligne de commande, connecté par « tvly login » (connexion OAuth gardée par Tavily, aucune clé à saisir).
+  const tvlyBin = () => [env('TVLY_BIN'), os.homedir() + '/.tavily-cli/node_modules/.bin/tvly', '/usr/local/bin/tvly', '/opt/homebrew/bin/tvly'].find(b => b && fs.existsSync(b)) || '';
+  const tvlyReady = () => !!tvlyBin() && fs.existsSync(os.homedir() + '/.tavily/config.json');
   const SEARCH = [
     { id: 'tavily', label: 'Tavily', ready: () => !!env('TAVILY_API_KEY') },
+    { id: 'tvly', label: 'Tavily (connexion tvly)', ready: tvlyReady },
     { id: 'serper', label: 'Serper (Google)', ready: () => !!env('SERPER_API_KEY') },
     { id: 'brave', label: 'Brave Search', ready: () => !!braveKey() },
     { id: 'searxng', label: 'SearXNG', ready: () => /^https?:\/\//.test(env('SEARXNG_URL')) },
@@ -249,14 +255,32 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
     const p = searchProvider();
     if (!p) return { error: 'aucun service de recherche web configuré' };
     const roles = '("RSSI" OR "CISO" OR "Responsable sécurité des systèmes d\'information" OR "Chief Information Security Officer")';
+    // Formulations testées sur de vraies recherches : « Société CISO » et « Société RSSI » limitées aux profils LinkedIn.
+    const tq = [`${label} CISO site:linkedin.com/in`, `${label} RSSI site:linkedin.com/in`];
+    const tvlyResults = j => (Array.isArray(j) ? j : [j]).flatMap(x => x?.results || []).map(x => ({ title: x.title, url: x.url, description: x.content || '' }));
     const refused = r => r.status === 401 || r.status === 403 ? { error: 'clé ' + p.label + ' refusée (vérifie la clé dans .env)' }
       : r.status === 429 || r.status === 432 ? { error: 'quota ' + p.label + ' atteint (réessaie plus tard ou le mois prochain)' }
       : !r.ok ? { error: 'recherche ' + p.label + ' indisponible (erreur ' + r.status + ')' } : null;
     let r;
     if (p.id === 'tavily') {
-      r = await fetchJson('https://api.tavily.com/search', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + env('TAVILY_API_KEY') },
-        body: JSON.stringify({ api_key: env('TAVILY_API_KEY'), query: `${roles} "${label}" LinkedIn`, max_results: 20, search_depth: 'basic', include_domains: ['linkedin.com'] }) }, 15000);
-      return refused(r) || { provider: p.label, results: (r.json?.results || []).map(x => ({ title: x.title, url: x.url, description: x.content || '' })) };
+      const all = [];
+      for (const query of tq) {
+        r = await fetchJson('https://api.tavily.com/search', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + env('TAVILY_API_KEY') },
+          body: JSON.stringify({ api_key: env('TAVILY_API_KEY'), query, max_results: 10, search_depth: 'basic', include_domains: ['linkedin.com'] }) }, 15000);
+        const bad = refused(r); if (bad) return bad;
+        all.push(...tvlyResults(r.json));
+      }
+      return { provider: p.label, results: all };
+    }
+    if (p.id === 'tvly') {
+      const out = await new Promise(res => execFile(tvlyBin(), ['search', ...tq, '--include-domains', 'linkedin.com', '--max-results', '10', '--json'],
+        { timeout: 30000, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, PATH: process.env.PATH + ':/usr/local/bin:/opt/homebrew/bin' } },
+        (err, stdout, stderr) => res({ err, stdout, stderr })));
+      if (out.err) {
+        const msg = String(out.stderr || out.err.message || '');
+        return { error: /auth|login|401|unauthor/i.test(msg) ? 'connexion Tavily expirée : relance « tvly login »' : /quota|limit|429/i.test(msg) ? 'quota Tavily atteint' : 'recherche Tavily impossible (' + msg.split('\n')[0].slice(0, 120) + ')' };
+      }
+      try { return { provider: p.label, results: tvlyResults(JSON.parse(out.stdout)) }; } catch { return { error: 'réponse Tavily illisible' }; }
     }
     const q = `site:linkedin.com/in ${roles} "${label}"`;
     if (p.id === 'serper') {
@@ -288,6 +312,7 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
     // Un nom de personne : 2 à 4 mots, lettres uniquement, pas de mot-clé de poste ou de société.
     if (words.length < 2 || words.length > 4 || !words.every(w => /^[\p{Lu}][\p{L}'’.-]*$/u.test(w) || /^(de|du|des|van|von|der|le|la|di|da|el|ben)$/i.test(w))) return null;
     if (ROLE_WEB.test(name) || /\b(group|groupe|sas|france|consulting|security|cyber|linkedin)\b/i.test(name)) return null;
+    if (words.some(w => /^\p{Lu}\.?$/u.test(w))) return null; // nom abrégé (« Quentin B. ») : pas assez pour construire un email
     // Nom de famille écrit en premier et en majuscules (« GANNE Christophe ») : on remet le prénom devant.
     const isCaps = w => w.length > 1 && w === w.toUpperCase() && /\p{L}/u.test(w);
     let ordered = words;
@@ -302,23 +327,41 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
       const r = await webSearch(label);
       if (r.error) return { contacts: [], error: r.error };
       const want = norm(label).split(' ').filter(w => w.length >= 3);
+      // Classement : RSSI groupe / global en tête ; adjoint, BISO, CISO de pays ou de région après ; bonus si basé en France.
+      const rank = (base, role, desc) => {
+        let c = base;
+        if (/\b(group|groupe|global|corporate)\b/i.test(role) && ROLE_WEB.test(role)) c += 15;
+        if (/\b(deputy|adjoint|business (information )?security officer|biso|uk|india|usa|us|nao|apac|emea|eemea|latam|belux|benelux|germany|spain|italy|brazil|china|country|pays|r[ée]gional)\b/i.test(role)) c -= 15;
+        if (/\b(france|paris|lyon|lille|nantes|toulouse|bordeaux|marseille|[ÎI]le-de-France)\b/i.test(desc)) c += 5;
+        return Math.max(10, Math.min(90, c));
+      };
       const seen = new Set(), contacts = [];
       for (const it of r.results) {
         if (!/linkedin\.com\/in\//i.test(it.url || '')) continue; // uniquement des profils de personnes
         const p = parseProfileTitle(it.title);
         if (!p) continue;
-        const text = (it.title + ' ' + (it.description || '')), ntext = norm(text);
-        const roleInTitle = ROLE_WEB.test(p.role);
-        if (!roleInTitle && !ROLE_WEB.test(it.description || '')) continue; // le poste doit être un poste de sécurité
-        if (!p.role) p.role = ((it.description || '').match(ROLE_WEB) || [''])[0].toUpperCase().replace(/^RESPONSABLE.*/, 'Responsable sécurité des SI');
-        if (!want.length || !want.every(w => ntext.includes(w))) continue;   // et la société doit apparaître
-        const current = !/\b(ex|former|ancien|anciennement|previously)\b/i.test(p.role) && (!p.company || want.some(w => norm(p.company).includes(w)) || want.some(w => norm(p.role).includes(w)));
+        const d = String(it.description || '');
+        const pick = re => (d.match(re) || [, ''])[1].trim();
+        const headline = pick(/Headline:\s*(.+?)(?=\s+(?:Current role|Seniority|Location|Description):|\n|$)/i);
+        const currentRole = pick(/Current role:\s*(.+?)(?=\s+(?:Seniority|Location|Description):|\n|$)/i);
+        const firstExp = pick(/##\s*Experience\s*-\s*([^\n]+)/i);
+        // Seules ces parties décrivent le poste de la personne (pas « aimé par », ni les posts partagés).
+        const about = [p.role, p.company, headline, currentRole, firstExp].join(' ');
+        const ntext = norm(it.title + ' ' + headline + ' ' + currentRole + ' ' + firstExp);
+        const roleInTitle = ROLE_WEB.test(p.role) || ROLE_WEB.test(headline) || ROLE_WEB.test(currentRole);
+        if (!roleInTitle && !ROLE_WEB.test(about) && !(p.nameOnly && ROLE_WEB.test(d))) continue; // le poste doit être un poste de sécurité
+        if (!ROLE_WEB.test(p.role) && (ROLE_WEB.test(headline) || ROLE_WEB.test(currentRole))) p.role = ROLE_WEB.test(headline) ? headline : currentRole; // « VP Security » dans le titre, « Group CISO » dans l'accroche
+        if (!p.role) p.role = headline || currentRole;
+        if (!p.role) p.role = (d.match(ROLE_WEB) || [''])[0].toUpperCase().replace(/^RESPONSABLE.*/, 'Responsable sécurité des SI');
+        if (!want.length || !want.every(w => (p.nameOnly ? norm(it.title + ' ' + d) : ntext).includes(w))) continue; // la société doit apparaître dans le poste de la personne
+        const current = !/\b(ex|former|ancien|anciennement|previously)\b/i.test(p.role) && (!p.company || want.some(w => norm(about).includes(w)));
         const key = norm(p.name);
         if (seen.has(key)) continue;
         seen.add(key);
         const w = p.name.split(/\s+/);
-        contacts.push({ name: p.name, first: w[0], last: w.slice(1).join(' '), position: p.role.replace(/\s+(at|chez|@)\s+.*$/i, '').trim() || 'RSSI', linkedin: it.url || '',
-          kind: 'rssi', confidence: !roleInTitle ? 40 : current ? 60 : 35, current, source: 'recherche web ' + r.provider + ' (profil LinkedIn public' + (!roleInTitle ? ', poste lu dans l\'extrait, à vérifier' : current ? '' : ', poste peut-être ancien') + ')' });
+        const position = p.role.replace(/\s+(at|chez|@)\s+.*$/i, '').replace(/\s+and much more$/i, '').trim() || 'RSSI';
+        contacts.push({ name: p.name, first: w[0], last: w.slice(1).join(' '), position, linkedin: it.url || '',
+          kind: 'rssi', confidence: rank(!roleInTitle ? 40 : current ? 60 : 35, position, d), current, source: 'recherche web ' + r.provider + ' (profil LinkedIn public' + (!roleInTitle ? ', poste lu dans l\'extrait, à vérifier' : current ? '' : ', poste peut-être ancien') + ')' });
       }
       contacts.sort((a, b) => b.confidence - a.confidence);
       return { contacts: contacts.slice(0, 5), error: '' };
