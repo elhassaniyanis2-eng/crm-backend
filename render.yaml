@@ -44,3 +44,12 @@ services:
         value: "false"
       - key: PAPPERS_API_KEY
         sync: false
+      # Prospection RSSI (facultatif). En ligne, la connexion « tvly login » n'existe pas : mets une clé Tavily.
+      - key: TAVILY_API_KEY   # recherche automatique des noms de RSSI (1 000 recherches/mois gratuites)
+        sync: false
+      - key: HUNTER_API_KEY
+        sync: false
+      - key: FT_CLIENT_ID     # offres d'alternance France Travail
+        sync: false
+      - key: FT_CLIENT_SECRET
+        sync: false
