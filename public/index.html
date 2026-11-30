@@ -457,7 +457,8 @@ async function verifyRows(list){
 }
 $("verify").onclick=()=>{
   const list=ROWS.filter(x=>!x.done),n=$("autoRssi").checked?list.filter(x=>(x.company||x.rawSiren)&&needRssi(x)).length:0;
-  if(n&&CONFIG.hunterReady&&!confirm("Chercher le RSSI de "+n+" société"+(n>1?"s":"")+" ?\nCela utilise jusqu'à "+n*2+" recherches Hunter (offre gratuite : 25 par mois).\n\nAnnuler = vérifier sans chercher le RSSI."))$("autoRssi").checked=false;
+  const cost=[CONFIG.hunterReady?"jusqu'à "+n*2+" recherches Hunter (25 offertes par mois)":"",CONFIG.webReady?"jusqu'à "+n+" recherches web ("+(CONFIG.webProvider||"moteur")+")":""].filter(Boolean).join(" et ");
+  if(n&&cost&&!confirm("Chercher le RSSI de "+n+" société"+(n>1?"s":"")+" ?\nCela utilise "+cost+".\n\nAnnuler = vérifier sans chercher le RSSI."))$("autoRssi").checked=false;
   verifyRows(list);
 };
 try{$("autoRssi").checked=localStorage.getItem("crm_autorssi")!=="0";}catch{}
@@ -525,9 +526,10 @@ function more(x){
   if(r||x.rssiErr)blocks.push(`<div class="blk"><h4>Recherche du RSSI</h4><div>${x.rssiErr?`<span style="color:var(--bad)">${esc(x.rssiErr)}</span><br>`:""}${r?kv("Domaine email :",r.domain?r.domain+" ("+r.domainSource+")":"introuvable")+kv("Format des adresses :",r.pattern)
     +(r.patternSource?kv("Format appris :",r.patternSource):"")+(x.found?kv("Trouvé :",x.found.source):"")+(x.prevEmail?kv("Remplace :",x.prevEmail):"")
     +(r.hunter&&r.hunter!=="non configuré"?`<span style="color:var(--bad)">${esc(cap(r.hunter))}</span><br>`:"")
-    +(r.contacts||[]).map((c,k)=>`<div class="ct" style="cursor:default"><span><b>${esc(c.name||"Nom inconnu")}</b> — ${esc(c.position||"poste non publié")}<br><span class="pill">${esc(c.email)}</span> <span class="k">· ${c.confidence}/100</span></span><button class="btn ghost small" data-act="use" data-k="${k}" style="margin-left:auto">Utiliser</button></div>`).join("")
+    +(r.web?`<span style="color:var(--bad)">${esc(cap(r.web))}</span><br>`:"")
+    +(r.contacts||[]).map((c,k)=>`<div class="ct" style="cursor:default"><span><b>${esc(c.name||"Nom inconnu")}</b> — ${esc(c.position||"poste non publié")}<br><span class="pill">${esc(c.email)}</span> <span class="k">· ${c.confidence}/100 · ${esc(c.source)}</span>${c.linkedin?" "+lk(c.linkedin,"Profil"):""}</span><button class="btn ghost small" data-act="use" data-k="${k}" style="margin-left:auto">Utiliser</button></div>`).join("")
     +(r.notes||[]).map(n=>`<span class="k">${esc(cap(n))}</span><br>`).join("")
-    +(!r.contacts||!r.contacts.length?'<span class="k">Aucun contact publié automatiquement'+(r.hunter==="non configuré"?" (clé Hunter absente)":"")+'. Trouve le nom sur LinkedIn, saisis-le ci-contre et enregistre : l\'email sera construit automatiquement.</span>':"")
+    +(!r.contacts||!r.contacts.length?'<span class="k">Aucun contact publié automatiquement'+(!r.webReady&&r.hunter==="non configuré"?" (ni clé Hunter, ni clé Brave)":"")+'. Trouve le nom sur LinkedIn, saisis-le ci-contre et enregistre : l\'email sera construit automatiquement.</span>':"")
     +(r.links?`<div class="links">${lk(r.links.linkedin,"Chercher le RSSI sur LinkedIn")}${lk(r.links.google,"Google")}</div>`:""):""}</div></div>`);
   blocks.push(`<div class="blk"><h4>Modifier · Note</h4><div><div class="mini" style="margin-top:0">
     <input class="full" data-e="company" placeholder="Entreprise" value="${esc(x.company)}">
@@ -912,6 +914,7 @@ function pPaint(p){const el=$("pList").querySelector('.item[data-s="'+p.siren+'"
 function pKeys(){
   const w=[];
   if(CONFIG.ftReady===false)w.push("<b>Signal « recrute en alternance » désactivé.</b> Crée une application gratuite sur francetravail.io (API Offres d'emploi v2), puis mets <code>FT_CLIENT_ID</code> et <code>FT_CLIENT_SECRET</code> dans <code>.env</code>.");
+  if(CONFIG.webReady===false)w.push("<b>Recherche automatique des noms de RSSI désactivée.</b> Ajoute une clé <code>TAVILY_API_KEY</code> (app.tavily.com : 1 000 recherches gratuites par mois, sans carte bancaire), ou <code>SERPER_API_KEY</code> / <code>BRAVE_API_KEY</code>. L'outil trouve alors le nom du RSSI dans les profils LinkedIn publics, puis construit son email.");
   if(CONFIG.hunterReady===false)w.push("<b>Recherche automatique des RSSI désactivée.</b> Ajoute une clé gratuite <code>HUNTER_API_KEY</code> (hunter.io, 25 sociétés par mois). Sans clé : trouve le nom du RSSI sur LinkedIn, saisis-le, l'outil génère son email.");
   $("pKeys").innerHTML=w.join("<br>");$("pKeys").classList.toggle("hidden",!w.length);
   $("pMode").querySelector('[data-p="recrute"]').title=CONFIG.ftReady===false?"Nécessite les clés France Travail":"";

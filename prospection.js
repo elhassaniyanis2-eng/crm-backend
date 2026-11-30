@@ -234,6 +234,96 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
 
   /* ----- Contact RSSI ----- */
   const hunterKey = () => (process.env.HUNTER_API_KEY || '').trim();
+  const braveKey = () => (process.env.BRAVE_API_KEY || '').trim();
+  // Services de recherche web, dans l'ordre de préférence : le premier configuré est utilisé.
+  const env = k => (process.env[k] || '').trim();
+  const SEARCH = [
+    { id: 'tavily', label: 'Tavily', ready: () => !!env('TAVILY_API_KEY') },
+    { id: 'serper', label: 'Serper (Google)', ready: () => !!env('SERPER_API_KEY') },
+    { id: 'brave', label: 'Brave Search', ready: () => !!braveKey() },
+    { id: 'searxng', label: 'SearXNG', ready: () => /^https?:\/\//.test(env('SEARXNG_URL')) },
+  ];
+  const searchProvider = () => SEARCH.find(p => p.ready()) || null;
+  // Lance la recherche et renvoie une liste uniforme { title, url, description } (ou { error }).
+  async function webSearch(label) {
+    const p = searchProvider();
+    if (!p) return { error: 'aucun service de recherche web configuré' };
+    const roles = '("RSSI" OR "CISO" OR "Responsable sécurité des systèmes d\'information" OR "Chief Information Security Officer")';
+    const refused = r => r.status === 401 || r.status === 403 ? { error: 'clé ' + p.label + ' refusée (vérifie la clé dans .env)' }
+      : r.status === 429 || r.status === 432 ? { error: 'quota ' + p.label + ' atteint (réessaie plus tard ou le mois prochain)' }
+      : !r.ok ? { error: 'recherche ' + p.label + ' indisponible (erreur ' + r.status + ')' } : null;
+    let r;
+    if (p.id === 'tavily') {
+      r = await fetchJson('https://api.tavily.com/search', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + env('TAVILY_API_KEY') },
+        body: JSON.stringify({ api_key: env('TAVILY_API_KEY'), query: `${roles} "${label}" LinkedIn`, max_results: 20, search_depth: 'basic', include_domains: ['linkedin.com'] }) }, 15000);
+      return refused(r) || { provider: p.label, results: (r.json?.results || []).map(x => ({ title: x.title, url: x.url, description: x.content || '' })) };
+    }
+    const q = `site:linkedin.com/in ${roles} "${label}"`;
+    if (p.id === 'serper') {
+      r = await fetchJson('https://google.serper.dev/search', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-API-KEY': env('SERPER_API_KEY') },
+        body: JSON.stringify({ q, gl: 'fr', hl: 'fr', num: 20 }) }, 12000);
+      return refused(r) || { provider: p.label, results: (r.json?.organic || []).map(x => ({ title: x.title, url: x.link, description: x.snippet || '' })) };
+    }
+    if (p.id === 'brave') {
+      r = await fetchJson('https://api.search.brave.com/res/v1/web/search?' + new URLSearchParams({ q, count: '20', country: 'fr', search_lang: 'fr' }),
+        { headers: { 'X-Subscription-Token': braveKey(), Accept: 'application/json' } }, 12000);
+      return refused(r) || { provider: p.label, results: (r.json?.web?.results || []).map(x => ({ title: x.title, url: x.url, description: x.description || '' })) };
+    }
+    r = await fetchJson(env('SEARXNG_URL').replace(/\/+$/, '') + '/search?' + new URLSearchParams({ q, format: 'json', language: 'fr' }), {}, 15000);
+    if (r.status === 403) return { error: 'SearXNG refuse le format JSON : active « json » dans les formats de ton instance' };
+    return refused(r) || { provider: p.label, results: (r.json?.results || []).map(x => ({ title: x.title, url: x.url, description: x.content || '' })) };
+  }
+
+  /* ----- Recherche web du nom du RSSI (Brave Search, ~1 000 recherches/mois offertes) -----
+     Une recherche par société dans les profils LinkedIn PUBLICS indexés par le moteur (« Prénom Nom - RSSI - Société | LinkedIn »).
+     Seuls le titre et l'extrait renvoyés par le moteur sont lus : aucune page LinkedIn n'est ouverte. */
+  const ROLE_WEB = /\b(rssi|ciso|cso|chief information security officer|chief security officer|responsable (de la )?s[ée]curit[ée] des syst[èe]mes d'information|head of (cyber ?)?security|directeur (de la )?(cyber)?s[ée]curit[ée]|director of (information )?security|information security (officer|manager|director))\b/i;
+  // Découpe un titre de résultat : « Prénom Nom - Poste - Société | LinkedIn » (séparateurs - – — |).
+  function parseProfileTitle(title) {
+    const t = String(title || '').replace(/\s*[|·]\s*LinkedIn.*$/i, '').replace(/\s*-\s*LinkedIn.*$/i, '').trim();
+    const parts = t.split(/\s+[-–—|]\s+/).map(x => x.trim()).filter(Boolean);
+    if (!parts.length) return null; // un titre réduit au nom (« Prénom Nom ») est accepté : le poste sera lu dans l'extrait
+    const name = parts[0].replace(/\s*\(.*?\)\s*/g, ' ').replace(/,.*$/, '').trim();
+    const words = name.split(/\s+/);
+    // Un nom de personne : 2 à 4 mots, lettres uniquement, pas de mot-clé de poste ou de société.
+    if (words.length < 2 || words.length > 4 || !words.every(w => /^[\p{Lu}][\p{L}'’.-]*$/u.test(w) || /^(de|du|des|van|von|der|le|la|di|da|el|ben)$/i.test(w))) return null;
+    if (ROLE_WEB.test(name) || /\b(group|groupe|sas|france|consulting|security|cyber|linkedin)\b/i.test(name)) return null;
+    // Nom de famille écrit en premier et en majuscules (« GANNE Christophe ») : on remet le prénom devant.
+    const isCaps = w => w.length > 1 && w === w.toUpperCase() && /\p{L}/u.test(w);
+    let ordered = words;
+    if (isCaps(words[0]) && !isCaps(words[words.length - 1])) { const k = words.findIndex(w => !isCaps(w)); ordered = [...words.slice(k), ...words.slice(0, k)]; }
+    const pretty = ordered.map(w => w.length > 2 && isCaps(w) ? w.charAt(0) + w.slice(1).toLowerCase() : w).join(' '); // « GANNE Christophe » → « Christophe Ganne »
+    return { name: pretty, role: parts[1] || '', company: parts.slice(2).join(' - '), nameOnly: parts.length < 2 };
+  }
+  async function webFindRssi(companyName, sigle) {
+    const label = (String(sigle || '').length >= 3 ? sigle : String(companyName || '').replace(/\(.*?\)/g, ' ').replace(/\b(SA|SAS|SE|SARL|SASU)\b/g, '')).replace(/\s+/g, ' ').trim();
+    if (!label) return { contacts: [], error: '' };
+    return cached('web:' + label.toLowerCase(), async () => {
+      const r = await webSearch(label);
+      if (r.error) return { contacts: [], error: r.error };
+      const want = norm(label).split(' ').filter(w => w.length >= 3);
+      const seen = new Set(), contacts = [];
+      for (const it of r.results) {
+        if (!/linkedin\.com\/in\//i.test(it.url || '')) continue; // uniquement des profils de personnes
+        const p = parseProfileTitle(it.title);
+        if (!p) continue;
+        const text = (it.title + ' ' + (it.description || '')), ntext = norm(text);
+        const roleInTitle = ROLE_WEB.test(p.role);
+        if (!roleInTitle && !ROLE_WEB.test(it.description || '')) continue; // le poste doit être un poste de sécurité
+        if (!p.role) p.role = ((it.description || '').match(ROLE_WEB) || [''])[0].toUpperCase().replace(/^RESPONSABLE.*/, 'Responsable sécurité des SI');
+        if (!want.length || !want.every(w => ntext.includes(w))) continue;   // et la société doit apparaître
+        const current = !/\b(ex|former|ancien|anciennement|previously)\b/i.test(p.role) && (!p.company || want.some(w => norm(p.company).includes(w)) || want.some(w => norm(p.role).includes(w)));
+        const key = norm(p.name);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const w = p.name.split(/\s+/);
+        contacts.push({ name: p.name, first: w[0], last: w.slice(1).join(' '), position: p.role.replace(/\s+(at|chez|@)\s+.*$/i, '').trim() || 'RSSI', linkedin: it.url || '',
+          kind: 'rssi', confidence: !roleInTitle ? 40 : current ? 60 : 35, current, source: 'recherche web ' + r.provider + ' (profil LinkedIn public' + (!roleInTitle ? ', poste lu dans l\'extrait, à vérifier' : current ? '' : ', poste peut-être ancien') + ')' });
+      }
+      contacts.sort((a, b) => b.confidence - a.confidence);
+      return { contacts: contacts.slice(0, 5), error: '' };
+    }, v => !v.error);
+  }
   const ROLE_RSSI = /\b(rssi|ciso|cso|ssi|s[ée]curit[ée] (des )?(syst[èe]mes? d'information|informatique|si)|information security|security officer|cyber ?s[ée]curit[ée]|cybersecurity|head of security|security manager|responsable s[ée]curit[ée])\b/i;
   const ROLE_IT = /\b(dsi|cio|cto|directeur (des )?syst[èe]mes? d'information|directeur informatique|it director|head of it|directeur technique|responsable informatique|infrastructure|r[ée]seaux?)\b/i;
 
@@ -397,6 +487,19 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
       } catch (e) { out.hunter = e.message; }
     }
 
+    // Pas de RSSI trouvé par Hunter : recherche web du nom, puis email construit au format de la société.
+    if (searchProvider() && !(first && last) && !out.contacts.some(c => c.kind === 'rssi')) {
+      const w = await webFindRssi(name, sigle);
+      if (w.error) out.web = w.error;
+      const pats = out.pattern ? [out.pattern] : ['{first}.{last}'];
+      const found = w.contacts.map(c => ({ ...c, email: applyPattern(pats[0], c.first, c.last, d.domain), verified: false,
+        source: c.source + ' · email construit au format ' + (out.pattern ? out.pattern + (out.patternSource ? ' (' + out.patternSource + ')' : '') : 'prénom.nom, à confirmer') }))
+        .filter(c => c.email);
+      out.contacts = [...found, ...out.contacts];
+      if (!found.length && !w.error) out.notes.push('aucun profil public de RSSI trouvé par la recherche web');
+    }
+    out.webReady = !!searchProvider();
+
     if (first && last) { // nom saisi : on construit l'email
       if (hunterKey() && !String(out.hunter).startsWith('clé')) {
         try {
@@ -417,7 +520,7 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
     res.json(out);
   }));
 
-  return { ftReady, hunterReady: () => !!hunterKey(), learn };
+  return { ftReady, hunterReady: () => !!hunterKey(), webReady: () => !!searchProvider(), webProvider: () => searchProvider()?.label || '', learn, parseProfileTitle };
 }
 
 const SECTION_OF = [[1, 3, 'A'], [5, 9, 'B'], [10, 33, 'C'], [35, 35, 'D'], [36, 39, 'E'], [41, 43, 'F'], [45, 47, 'G'], [49, 53, 'H'], [55, 56, 'I'], [58, 63, 'J'], [64, 66, 'K'], [68, 68, 'L'], [69, 75, 'M'], [77, 82, 'N'], [84, 84, 'O'], [85, 85, 'P'], [86, 88, 'Q'], [90, 93, 'R'], [94, 96, 'S'], [97, 98, 'T'], [99, 99, 'U']];

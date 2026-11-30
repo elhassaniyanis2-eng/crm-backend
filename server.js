@@ -547,6 +547,8 @@ app.get('/api/config', (req, res) => {
     pappersReady: !!(process.env.PAPPERS_API_KEY || '').trim(),
     ftReady: pros.ftReady(),
     hunterReady: pros.hunterReady(),
+    webReady: pros.webReady(),
+    webProvider: pros.webProvider(),
     smtpProbe: String(process.env.SMTP_PROBE).toLowerCase() === 'true',
     maxPerMin: Number(process.env.SEND_MAX_PER_MIN || 20),
     unsubscribed: unsubscribed().size,
