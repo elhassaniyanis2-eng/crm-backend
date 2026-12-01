@@ -117,6 +117,8 @@
   .score{font-variant-numeric:tabular-nums;font-weight:700;}
   .near{display:flex;gap:6px;} .near input{flex:1;min-width:0;} .near select{width:auto;flex:none;}
   .minimap{display:block;width:100%;height:170px;border:1px solid var(--line);border-radius:8px;margin:8px 0 4px;background:var(--soft);}
+  .ev{display:block;margin:3px 0;} .ev .k{font-size:11px;}
+  .conf{display:block;margin:4px 0;} .conf .k{display:block;font-size:11px;}
   .jobs{margin:8px 0;padding-top:8px;border-top:1px dashed var(--line);} .jobs .offer .badge,.jobs .offer [class^="b-"]{font-size:10px;}
   .blk.wide{grid-column:1/-1;} .finchart{display:block;max-width:100%;height:auto;margin:6px 0 4px;}
   .growbox{display:inline-flex;flex-wrap:wrap;gap:6px 10px;align-items:baseline;padding:6px 10px;border-radius:8px;border:1px solid var(--line-2);background:var(--panel);margin-bottom:4px;}
@@ -181,6 +183,7 @@
       <select id="pSort" style="width:auto"><option value="score">Trier par score</option><option value="ca">Trier par chiffre d'affaires</option><option value="growth">Trier par croissance</option><option value="eff">Trier par effectif</option><option value="name">Trier par nom</option></select>
       <span style="flex:1"></span>
       <button class="btn ghost" id="pJobsAll" title="Cherche les offres d'alternance de chaque société sélectionnée sur les sites d'emploi (2 recherches web par société)">Scanner les offres</button>
+      <button class="btn ghost" id="pProjAll" title="Cherche les projets (rachats, fusions, nouveaux sites) et les certifications de chaque société sélectionnée (2 recherches web par société)">Projets et certifications</button>
       <button class="btn ghost" id="pFind">Trouver les RSSI</button>
       <button class="btn ghost" id="pExport">Exporter</button>
       <button class="btn" id="pAdd">Ajouter au CRM</button>
@@ -895,6 +898,40 @@ function jobsBlock(p){
   if((j.pages||[]).length)h+=`<span class="k">Pages carrière de la société :</span><div class="links">${j.pages.map(x=>lk(x.url,x.site)).join("")}</div>`;
   return h+`<div class="links"><button class="btn ghost small" data-act="jobs">Relancer le scan</button></div></div>`;
 }
+// Projets : fusions, rachats, nouveaux établissements (BODACC) et actualités web.
+const EVB={fusion:"b-ok",rachat:"b-ok",etablissement:"b-ok",capital:"b-wait",transfert:"b-wait"};
+function recentEv(p){const lim=Date.now()-2*31557600000;return ((p.bodacc&&p.bodacc.events)||[]).filter(e=>["fusion","rachat","etablissement"].includes(e.type)&&!/op[ée]ration interne/.test(e.detail)&&new Date(e.date)>=lim);}
+function webProj(p){return ((p.proj&&p.proj.news)||[]).filter(n=>n.inTitle&&n.types.some(t=>t.id!=="recrutement"));}
+function projBlock(p){
+  const ev=(p.bodacc&&p.bodacc.events)||[];
+  let h='<span class="k">Annonces légales (BODACC, 5 dernières années) :</span>';
+  h+=p.bodacc&&p.bodacc.error?'<span class="k">BODACC indisponible pour le moment.</span>':ev.length?ev.map(e=>`<span class="ev">${frD(e.date)} ${B(EVB[e.type]||"b-wait",esc(e.label))} ${esc(e.detail||"")}</span>`).join(""):'<span class="ev k">Aucune fusion, rachat, création d\'établissement ni augmentation de capital publiée.</span>';
+  h+=`<div class="links">${lk("https://www.bodacc.fr/pages/annonces-commerciales/?q.registre="+p.siren,"Toutes les annonces BODACC")}</div>`;
+  const j=p.proj;
+  if(p.projBusy)return h+'<div class="jobs"><span class="spin"></span> Recherche des projets et certifications sur le web…</div>';
+  if(!j)return h+`<div class="jobs"><button class="btn small" data-act="proj">Chercher projets et certifications sur le web</button> <span class="k">rachats, nouveaux sites, investissements, ISO 27001, HDS, SecNumCloud… (2 recherches web)</span></div>`;
+  if(j.error&&!(j.news||[]).length&&!(j.certs||[]).length)return h+`<div class="jobs"><span style="color:var(--bad)">${esc(cap(j.error))}</span></div>`;
+  h+=`<div class="jobs"><span class="k">Actualités web (${esc(j.provider||"recherche web")}), à vérifier :</span>`;
+  h+=(j.news||[]).length?j.news.map(n=>`<span class="offer"><a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">${esc(n.title)}</a> ${n.types.map(t=>B(n.inTitle?"b-ok":"b-wait",esc(t.label))).join(" ")}<br><span class="k">${esc([n.site,n.year].filter(Boolean).join(" · "))}</span></span>`).join(""):'<span class="k">Aucun projet trouvé dans l\'actualité récente.</span>';
+  return h+`<div class="links"><button class="btn ghost small" data-act="proj">Relancer</button></div></div>`;
+}
+const LVL={oblig:["b-bad","Concernée"],probable:["b-warn","Probable"],possible:["b-wait","Possible"],indirect:["b-wait","Indirect"]};
+function confBlock(p){
+  const c=p.compliance||[];
+  let h=c.length?c.map(x=>`<span class="conf">${B(LVL[x.level][0],LVL[x.level][1])} <b>${esc(x.label)}</b><span class="k">${esc(x.why)}${x.more?" — "+esc(x.more):""}</span></span>`).join(""):'<span class="k">Aucune réglementation cyber sectorielle repérée pour cette activité (le RGPD s\'applique à toutes).</span>';
+  h+='<span class="k" style="margin-top:6px;display:block">Déduit de l\'activité, de l\'effectif et du chiffre d\'affaires : indicatif.</span>';
+  const ce=(p.proj&&p.proj.certs)||[];
+  h+='<span class="k" style="margin-top:6px;display:block">Certifications et référentiels cités sur le web :</span>';
+  h+=p.proj?(ce.length?ce.map(x=>`<span class="conf">${B("b-ok",esc(x.name))} <a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.site)}</a><span class="k">${esc(x.snippet)}</span></span>`).join(""):'<span class="k">Aucune certification citée dans les résultats.</span>'):'<span class="k">Lance « Chercher projets et certifications sur le web » dans le bloc Projets.</span>';
+  h+=`<div class="links">${lk("https://esante.gouv.fr/offres-services/hds/liste-des-hebergeurs-certifies","Liste HDS")}${lk("https://cyber.gouv.fr/produits-services-qualifies","Qualifications ANSSI (SecNumCloud, PASSI)")}${lk("https://monespacenis2.cyber.gouv.fr/","MonEspaceNIS2")}</div>`;
+  return h;
+}
+async function pProj(p,quiet){
+  p.projBusy=true;pPaint(p);
+  try{p.proj=await pPost("/api/prospects/projects",{name:p.name,sigle:p.sigle});}
+  catch(e){if(!quiet)toast(p.name+" : "+e.message,"bad");p.proj={error:e.message,news:[],certs:[]};}
+  p.projBusy=false;pPaint(p);
+}
 async function pJobs(p,quiet){
   p.jobsBusy=true;pPaint(p);
   try{p.jobs=await pPost("/api/prospects/jobs",{name:p.name,sigle:p.sigle,keywords:$("pKw").value});}
@@ -928,7 +965,11 @@ function pScore(p){
   const nAlt=altCount(p);
   if(nAlt)add(nAlt>=3?25:20,nAlt+" offre"+(nAlt>1?"s":"")+" d'alternance publiée"+(nAlt>1?"s":"")+(p.jobs&&p.jobs.alternance?" (sites d'emploi"+(p.offers&&p.offers.length?" + France Travail":"")+")":""));
   else if(p.jobs&&p.jobs.offers&&p.jobs.offers.length)add(8,p.jobs.offers.length+" offre"+(p.jobs.offers.length>1?"s":"")+" (stage ou emploi) en ligne : la société recrute");
-  if(p.nis2)add(10,"Secteur concerné par la directive NIS2 (obligations de cybersécurité)");
+  const lv=id=>((p.compliance||[]).find(x=>x.id===id)||{}).level;
+  if(lv("nis2")==="oblig")add(10,"NIS2 : entité essentielle probable (obligations de cybersécurité)");else if(lv("nis2")==="probable")add(8,"NIS2 : entité importante probable");else if(!p.compliance&&p.nis2)add(10,"Secteur concerné par la directive NIS2");
+  if(lv("dora")==="oblig")add(5,"Soumise à DORA (résilience numérique du secteur financier)");
+  const re=recentEv(p),wp=webProj(p);
+  if(re.length||wp.length)add(5,"Projet récent ("+[...new Set(re.map(e=>e.label).concat(wp.flatMap(n=>n.types.map(t=>t.label))))].slice(0,3).join(", ")+") : intégration des systèmes, besoins cyber");
   const gr=p.fin&&p.fin.g!=null?p.fin:null;
   if(gr)add({forte:10,hausse:6,stable:2}[gr.level]||0,gr.label+" ("+pct(gr.g,1)+(gr.cagr!=null?" par an sur "+gr.span+" ans":" sur un an")+")");
   else if(p.growth>0)add(5,"Chiffre d'affaires en hausse ("+pct(p.growth)+")");
@@ -947,7 +988,10 @@ function pTags(p){
   else if(p.jobs)t.push(B(p.jobs.offers&&p.jobs.offers.length?"b-warn":"b-wait",p.jobs.offers&&p.jobs.offers.length?"Recrute (hors alternance)":"Aucune offre trouvée"));
   if(p.fin&&p.fin.g!=null)t.push(B(GROW[p.fin.level][0],GROW[p.fin.level][1]+" "+esc(p.fin.label)+" "+pct(p.fin.g)+(p.fin.cagr!=null?"/an":"")));
   if(p.industry)t.push(B("b-wait","🏭 "+esc(p.industry)));
-  if(p.nis2)t.push(B("b-wait","NIS2"));
+  (p.compliance||[]).filter(x=>x.level==="oblig"||x.level==="probable").forEach(x=>t.push(B(x.level==="oblig"?"b-warn":"b-wait",esc(x.label.replace(/ \(.*\)$/,"")))));
+  if(!p.compliance&&p.nis2)t.push(B("b-wait","NIS2"));
+  if(p.projBusy)t.push('<span class="spin"></span>');
+  else{const re=recentEv(p),wp=webProj(p);if(re.some(e=>e.type!=="etablissement")||wp.some(n=>n.types.some(x=>x.id==="fusion"||x.id==="acquisition")))t.push(B("b-ok","Fusion ou rachat récent"));else if(re.length||wp.length)t.push(B("b-ok","En expansion"));}
   if(p.procedure&&p.procedure.recent&&!sc.excluded)t.push(B("b-warn","Procédure collective"));
   const c=pContact(p);
   if(p.rssiBusy)t.push('<span class="spin"></span>');
@@ -965,6 +1009,8 @@ function pMore(p){
   b.push(`<div class="blk wide"><h4>Chiffres clés et croissance</h4><div>${finBlock(p)}</div></div>`);
   b.push(`<div class="blk"><h4>Informations clés</h4><div>${infoBlock(p)}</div></div>`);
   b.push(`<div class="blk"><h4>Localisation</h4><div>${locBlock(p)}</div></div>`);
+  b.push(`<div class="blk"><h4>Projets : fusions, rachats, agrandissements</h4><div>${projBlock(p)}</div></div>`);
+  b.push(`<div class="blk"><h4>Conformité et certifications</h4><div>${confBlock(p)}</div></div>`);
   const jl=p.jobLinks||{};
   b.push(`<div class="blk"><h4>Recrutement en alternance</h4><div>${p.offers&&p.offers.length?p.offers.map(o=>`<span class="offer"><a href="${esc(o.url)}" target="_blank" rel="noopener noreferrer">${esc(o.title)}</a><br><span class="k">${esc([o.contrat,o.place,frD(o.date)].filter(Boolean).join(" · "))}</span></span>`).join("")
     :p.offers?'<span class="k">Aucune offre trouvée pour tes mots-clés parmi les offres France Travail.</span>':'<span class="k">France Travail : clé absente.</span>'}
@@ -1018,6 +1064,7 @@ function pRender(){
   $("pCount").textContent=PROS.length+" société"+(PROS.length>1?"s":"")+(excl?" · "+excl+" à écarter":"");
   $("pFind").textContent="Trouver les RSSI"+(nSel?" ("+nSel+")":"");$("pFind").disabled=!nSel||PBUSY;
   $("pJobsAll").textContent="Scanner les offres"+(nSel?" ("+nSel+")":"");$("pJobsAll").disabled=!nSel||JBUSY;
+  $("pProjAll").textContent="Projets et certifications"+(nSel?" ("+nSel+")":"");$("pProjAll").disabled=!nSel||JBUSY;
   $("pAdd").textContent="Ajouter au CRM"+(nSel?" ("+nSel+")":"");$("pAdd").disabled=!nSel;
   $("pAll").checked=shown.length>0&&shown.every(p=>PSEL.has(p.siren));
   $("pMoreRow").classList.toggle("hidden",PMODE!=="registre"||PPAGE>=PPAGES||!PROS.length);
@@ -1084,6 +1131,7 @@ $("pList").onclick=e=>{
   if(act==="sel"){a.checked?PSEL.add(p.siren):PSEL.delete(p.siren);pRender();return;}
   if(act==="rssi"){pFindOne(p);return;}
   if(act==="jobs"){POPEN.add(p.siren);pJobs(p);return;}
+  if(act==="proj"){POPEN.add(p.siren);pProj(p);return;}
   if(act==="pick"){p.pick=a.dataset.k==="manual"?"manual":+a.dataset.k;pPaint(p);return;}
   if(act==="gen"){
     const v=f=>(it.querySelector('[data-f="'+f+'"]')||{value:""}).value.trim();
@@ -1104,6 +1152,15 @@ $("pJobsAll").onclick=async()=>{
   JBUSY=true;pRender();let i=0,found=0;
   await Promise.all(Array.from({length:Math.min(3,list.length)},async()=>{while(i<list.length){const p=list[i++];await pJobs(p,true);if(altCount(p))found++;$("pStatus").textContent="Scan des offres : "+Math.min(i,list.length)+" / "+list.length+" · "+found+" recrute"+(found>1?"nt":"")+" en alternance";}}));
   JBUSY=false;pRender();toast(found+" société"+(found>1?"s":"")+" sur "+list.length+" publient des offres d'alternance.",found?"ok":"");
+};
+$("pProjAll").onclick=async()=>{
+  const list=[...PSEL].map(pBy).filter(p=>p&&!p.proj);
+  if(!list.length){toast("Les sociétés sélectionnées ont déjà été analysées.");return;}
+  if(CONFIG.webReady===false){toast("Recherche impossible : ajoute d'abord TAVILY_API_KEY (voir l'encadré).","bad");return;}
+  if(list.length>10&&!confirm("Analyser "+list.length+" sociétés ? Cela utilise environ "+list.length*2+" recherches web de ton quota."))return;
+  JBUSY=true;pRender();let i=0,found=0;
+  await Promise.all(Array.from({length:Math.min(3,list.length)},async()=>{while(i<list.length){const p=list[i++];await pProj(p,true);if(webProj(p).length||recentEv(p).length)found++;$("pStatus").textContent="Projets et certifications : "+Math.min(i,list.length)+" / "+list.length+" · "+found+" avec un projet récent";}}));
+  JBUSY=false;pRender();toast(found+" société"+(found>1?"s":"")+" sur "+list.length+" ont un projet récent (fusion, rachat ou agrandissement).",found?"ok":"");
 };
 $("pFind").onclick=async()=>{
   const list=[...PSEL].map(pBy).filter(p=>p&&!p.rssi);
@@ -1131,8 +1188,8 @@ $("pAdd").onclick=()=>{
 };
 $("pExport").onclick=()=>{
   const cell=v=>{v=v==null?"":String(v);return /[";\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;};
-  const head=["entreprise","siren","ville","effectif","chiffre_affaires","annee_ca","resultat_net","departement","region","distance_km","offres_sites_emploi","evolution_ca","croissance_annuelle","tendance","benefices","forme_juridique","opco","industrie","naf","nis2","offres_alternance","procedure_collective","score","contact","poste","email","source_contact","dirigeants"];
-  const rows=pShown().map(p=>{const c=pContact(p),sc=pScore(p);return [p.name,p.siren,p.city,p.effectif,p.ca,p.caYear,p.resultat,(p.loc&&p.loc.dep)||"",(p.loc&&p.loc.region)||"",p.loc&&p.loc.nearest?p.loc.nearest.km:"",p.jobs?(p.jobs.offers||[]).map(o=>o.kind+" : "+o.title+" ("+o.site+") "+o.url).join(" | "):"",p.growth==null?"":Math.round(p.growth*100)+" %",p.fin&&p.fin.cagr!=null?pct(p.fin.cagr,1)+"/an sur "+p.fin.span+" ans":"",p.fin&&p.fin.label||"",p.fin&&p.fin.profitYears?p.fin.profitable+"/"+p.fin.profitYears:"",p.info?p.info.forme:"",p.info&&p.info.opco?"oui":"",p.industry||"",p.naf,p.nis2?"oui":"non",
+  const head=["entreprise","siren","ville","effectif","chiffre_affaires","annee_ca","resultat_net","departement","region","distance_km","offres_sites_emploi","evolution_ca","croissance_annuelle","tendance","benefices","forme_juridique","opco","industrie","conformite","projets_bodacc","actualites_projets","certifications_citees","naf","nis2","offres_alternance","procedure_collective","score","contact","poste","email","source_contact","dirigeants"];
+  const rows=pShown().map(p=>{const c=pContact(p),sc=pScore(p);return [p.name,p.siren,p.city,p.effectif,p.ca,p.caYear,p.resultat,(p.loc&&p.loc.dep)||"",(p.loc&&p.loc.region)||"",p.loc&&p.loc.nearest?p.loc.nearest.km:"",p.jobs?(p.jobs.offers||[]).map(o=>o.kind+" : "+o.title+" ("+o.site+") "+o.url).join(" | "):"",p.growth==null?"":Math.round(p.growth*100)+" %",p.fin&&p.fin.cagr!=null?pct(p.fin.cagr,1)+"/an sur "+p.fin.span+" ans":"",p.fin&&p.fin.label||"",p.fin&&p.fin.profitYears?p.fin.profitable+"/"+p.fin.profitYears:"",p.info?p.info.forme:"",p.info&&p.info.opco?"oui":"",p.industry||"",(p.compliance||[]).map(x=>x.label+" : "+LVL[x.level][1].toLowerCase()).join(" | "),((p.bodacc&&p.bodacc.events)||[]).map(e=>e.date+" "+e.label+(e.detail?" ("+e.detail+")":"")).join(" | "),((p.proj&&p.proj.news)||[]).map(n=>n.title+" "+n.url).join(" | "),((p.proj&&p.proj.certs)||[]).map(x=>x.name).join(", "),p.naf,p.nis2?"oui":"non",
     p.offers?p.offers.map(o=>o.title).join(" | "):"",p.procedure&&p.procedure.nature?p.procedure.nature+" "+frD(p.procedure.date):"",sc.excluded?"à écarter":sc.s,c?c.name:"",c?c.position:"",c?c.email:"",c?c.source:"",(p.leaders||[]).map(l=>l.name+" ("+l.role+")").join(", ")].map(cell).join(";");});
   const blob=new Blob(["﻿"+head.join(";")+"\n"+rows.join("\n")],{type:"text/csv;charset=utf-8"});
   const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="prospects-rssi.csv";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);

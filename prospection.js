@@ -119,6 +119,36 @@ export function industryOf(naf) {
   const hit = cats.find(s => s.naf && s.naf.split(',').includes(naf) && !s.cyber) || cats.find(s => s.naf && s.naf.split(',').includes(naf)) || cats.find(s => s.section === sectionOf(naf));
   return hit ? hit.tag : '';
 }
+/* ----- Conformité : réglementations cyber qui s'appliquent probablement à la société -----
+   Déduit du code NAF, de l'effectif et du CA (indicatif : seule la société peut confirmer son statut). */
+const NIS2_HIGH = /^(35|36|37|06\.[12]|19\.20|49\.[125]|50\.|51\.|52\.2|61\.|63\.11|62\.0[239]|64\.1|66\.1|86\.|72\.11|21\.|84\.)/; // annexe I (secteurs hautement critiques)
+const NIS2_OTHER = /^(53\.|38\.|20\.|10\.|11\.|46\.3|47\.11|32\.5|26\.|27\.|28\.|29\.|30\.|47\.91|72\.)/; // annexe II (autres secteurs critiques)
+export function compliance({ naf, effCode, ca }) {
+  naf = String(naf || ''); const r = SIZE_RANK[effCode] ?? 0, big = r >= 9 || ca > 5e7, mid = r >= 7 || ca > 1e7, out = [];
+  const add = (id, label, level, why, more) => out.push({ id, label, level, why, more: more || '' });
+  // NIS2
+  if (NIS2_HIGH.test(naf) && (/^(61\.|63\.11|84\.)/.test(naf) || big)) add('nis2', 'NIS2', 'oblig', /^84\./.test(naf) ? 'Administration : entité concernée par NIS2 (selon le type de collectivité)' : 'Secteur hautement critique et grande taille : entité essentielle probable', 'Mesures de gestion des risques cyber, notification des incidents à l\'ANSSI, responsabilité de la direction.');
+  else if ((NIS2_HIGH.test(naf) || NIS2_OTHER.test(naf)) && mid) add('nis2', 'NIS2', 'probable', 'Secteur critique et 50 salariés ou 10 M€ de CA au moins : entité importante probable', 'Mesures de gestion des risques cyber et notification des incidents.');
+  else if (NIS2_HIGH.test(naf) || NIS2_OTHER.test(naf)) add('nis2', 'NIS2', 'possible', 'Secteur couvert par NIS2, mais taille sous les seuils (sauf cas particuliers)');
+  // DORA (secteur financier, applicable depuis le 17 janvier 2025)
+  if (/^(64\.19|64\.92|64\.99|65\.|66\.11|66\.12|66\.19B|66\.30)/.test(naf)) add('dora', 'DORA', 'oblig', 'Entité financière (banque, assurance, entreprise d\'investissement, gestion d\'actifs, paiement)', 'Applicable depuis le 17 janvier 2025 : gestion du risque informatique, tests de résilience, registre des prestataires TIC, notification des incidents.');
+  else if (/^66\.22/.test(naf) && big) add('dora', 'DORA', 'probable', 'Intermédiaire d\'assurance de grande taille');
+  else if (/^(62\.0|63\.11|58\.29)/.test(naf)) add('dora', 'DORA', 'indirect', 'Prestataire informatique : ses clients financiers lui imposent les exigences DORA (contrats, audits, tests)');
+  // Cyber Resilience Act (produits comportant des éléments numériques)
+  if (/^(26\.|58\.2|62\.01|27\.[19]|28\.2|32\.50)/.test(naf)) add('cra', 'Cyber Resilience Act', 'probable', 'Fabricant ou éditeur de produits numériques (matériel, logiciels)', 'Signalement des vulnérabilités exploitées à partir du 11 septembre 2026, application complète le 11 décembre 2027.');
+  // HDS
+  if (/^(63\.11|62\.0[239])/.test(naf)) add('hds', 'HDS (hébergeur de données de santé)', 'possible', 'Certification obligatoire si la société héberge des données de santé pour des tiers');
+  else if (/^(86\.|87\.|21\.|72\.11|32\.50)/.test(naf)) add('hds', 'HDS (hébergeur de données de santé)', 'indirect', 'Traite des données de santé : doit les faire héberger par un hébergeur certifié HDS');
+  // PCI DSS
+  if (/^(47\.91|47\.11|64\.19|66\.19|55\.10|79\.|56\.10A)/.test(naf)) add('pci', 'PCI DSS', 'probable', 'Accepte ou traite des paiements par carte bancaire');
+  // Secteur public : RGS, homologation ; cloud : SecNumCloud
+  if (/^(84\.|85\.4)/.test(naf)) add('rgs', 'RGS et homologation de sécurité', 'oblig', 'Administration ou établissement public : homologation des systèmes d\'information');
+  if (/^63\.11/.test(naf)) add('secnum', 'SecNumCloud', 'possible', 'Qualification ANSSI demandée pour héberger les données sensibles de l\'État et de certains opérateurs');
+  // OIV (loi de programmation militaire) : liste confidentielle
+  if (big && r >= 11 && /^(35|36|06\.|19\.20|49\.[125]|50\.|51\.|61\.|64\.19|86\.10|84\.)/.test(naf)) add('oiv', 'OIV (LPM)', 'possible', 'Grand acteur d\'un secteur d\'importance vitale : peut être opérateur d\'importance vitale (liste confidentielle)');
+  return out;
+}
+
 const inSector = (s, naf) => !s || s.all ? (!s?.all || CYBER.naf.split(',').includes(naf) || CYBER.section.split(',').includes(sectionOf(naf)))
   : (!s.section || (naf && s.section.split(',').includes(sectionOf(naf)))) && (!s.naf || s.naf.split(',').includes(naf));
 // NAF concernés par NIS2 (entités essentielles ou importantes), par préfixe de division.
@@ -209,7 +239,7 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
     return {
       info, loc,
       siren: c.siren, name: c.nom_complet || c.nom_raison_sociale || '', sigle: c.sigle || '',
-      naf, industry: industryOf(naf), nis2: isNis2(naf), effCode: c.tranche_effectif_salarie || '', effectif: EFFECTIF[c.tranche_effectif_salarie] || 'effectif non publié',
+      naf, industry: industryOf(naf), nis2: isNis2(naf), compliance: compliance({ naf, effCode: c.tranche_effectif_salarie, ca }), effCode: c.tranche_effectif_salarie || '', effectif: EFFECTIF[c.tranche_effectif_salarie] || 'effectif non publié',
       categorie: c.categorie_entreprise || '', ca, caYear: last || '', resultat: last ? fin[last]?.resultat_net ?? null : null,
       growth: ca && prevCa ? ca / prevCa - 1 : null,
       address: hidden(c.siege?.adresse) ? '' : c.siege?.adresse || '', city: hidden(c.siege?.libelle_commune) ? '' : c.siege?.libelle_commune || '', cp: c.siege?.code_postal || '',
@@ -240,6 +270,43 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
       rows = rows.filter((x, i) => !(i && x.ca === rows[i - 1].ca && x.resultat === rows[i - 1].resultat && x.ebe === rows[i - 1].ebe));
       return growthOf(rows.slice(-5));
     }).catch(() => null);
+  }
+
+  /* ----- BODACC : fusions, rachats, nouveaux établissements, augmentations de capital (5 dernières années) ----- */
+  const EV_LABEL = { fusion: 'Fusion, absorption', rachat: 'Rachat, apport', etablissement: 'Nouvel établissement', capital: 'Augmentation de capital', transfert: 'Transfert du siège' };
+  function bodaccEvents(siren) {
+    return cached('bodev:' + siren, async () => {
+      const since = new Date(Date.now() - 5 * 365.25 * 864e5).toISOString().slice(0, 10);
+      const where = `registre like "${siren}" and familleavis in ("modification","vente","creation") and dateparution >= "${since}"`;
+      const r = await fetchJson(BODACC + '?' + new URLSearchParams({ where, order_by: 'dateparution desc', limit: '60', select: 'dateparution,familleavis,modificationsgenerales,acte,listeetablissements,ville,listeprecedentproprietaire,listeprecedentexploitant' }), {}, 8000);
+      if (!r.ok) throw new Error('BODACC ' + r.status);
+      const J = v => { try { return JSON.parse(v || '{}') || {}; } catch { return {}; } };
+      const out = [], seen = new Set();
+      for (const x of r.json?.results || []) {
+        const m = J(x.modificationsgenerales), a = J(x.acte), e = J(x.listeetablissements).etablissement || {};
+        const text = [m.descriptif, a.descriptif, a.vente?.categorieVente, a.creation?.categorieCreation].filter(Boolean).join(' ').replace(/\s+/g, ' ');
+        let type = '', detail = '';
+        if (/fusion|absorption|scission|apport partiel/i.test(text)) {
+          type = 'fusion';
+          const who = text.match(/soci[ée]t[ée] absorb[ée]e\s*:\s*(.{2,60}?)\s+Forme/i) || text.match(/absorption de la soci[ée]t[ée]\s+(.{3,60}?)\s+par la soci[ée]t[ée]/i) || text.match(/op[ée]ration de fusion\s*:\s*(.{3,60}?)\s+(?:St[ée]|Soci[ée]t[ée]|SAS\b|SARL\b|SA\b|RCS)/i)
+            || text.match(/(?:^|\s)([A-Z0-9][A-Z0-9 &'.-]{2,50}?)\s+(?:Soci[ée]t[ée]|SAS|SARL)[^()]{0,120}\(Soci[ée]t[ée] absorb[ée]e\)/);
+          detail = who ? 'avec ' + who[1].trim() : '';
+          if (/projet de (trait[ée] de )?fusion/i.test(text)) detail = ('projet de fusion ' + detail).trim();
+        } else if (x.familleavis === 'vente') {
+          type = 'rachat';
+          const prev = String(x.listeprecedentproprietaire || x.listeprecedentexploitant || ''), seller = prev.match(/"denomination"\s*:\s*"([^"]{2,80})"/);
+          const internal = prev.replace(/\s/g, '').includes(siren);
+          detail = [String(a.vente?.categorieVente || '').replace(/\s*\(insertion provisoire\)/i, ''), internal ? '(opération interne)' : seller ? 'auprès de ' + seller[1] : ''].filter(Boolean).join(' ');
+        }
+        else if (x.familleavis === 'creation' && /secondaire|cr[ée]ation d'un [ée]tablissement|ouverture/i.test(text + ' ' + (e.qualiteEtablissement || ''))) { type = 'etablissement'; detail = [e.adresse?.ville || x.ville, e.activite].filter(Boolean).join(' — '); }
+        else if (/capital \(augmentation\)|augmentation du capital/i.test(text)) type = 'capital';
+        else if (/transfert (du|de) si[èe]ge/i.test(text)) type = 'transfert';
+        if (!type) continue;
+        const k = type + x.dateparution; if (seen.has(k)) continue; seen.add(k);
+        out.push({ date: x.dateparution, type, label: EV_LABEL[type], detail: String(detail).slice(0, 160) });
+      }
+      return { events: out.slice(0, 15) };
+    }).catch(() => ({ error: true, events: [] }));
   }
 
   /* ----- BODACC : dernière procédure collective ----- */
@@ -320,10 +387,11 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
     await Promise.all(Array.from({ length: Math.min(5, list.length) }, async () => {
       while (next < list.length) {
         const c = list[next++];
-        [c.procedure, c.fin] = await Promise.all([procedure(c.siren), financials(c.siren)]);
+        [c.procedure, c.fin, c.bodacc] = await Promise.all([procedure(c.siren), financials(c.siren), bodaccEvents(c.siren)]);
         const ly = c.fin?.years?.[c.fin.years.length - 1];
         if (ly) { // comptes plus détaillés que l'annuaire : on aligne CA, résultat et évolution sur le dernier vrai exercice
           c.ca = ly.ca; c.caYear = ly.year; c.resultat = ly.resultat; c.growth = c.fin.g1;
+          c.compliance = compliance({ naf: c.naf, effCode: c.effCode, ca: c.ca });
         }
         if (offers) c.offers = offersFor(c, offers).slice(0, 8);
         c.jobLinks = jobLinks(c.sigle || c.name);
@@ -500,17 +568,17 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
   async function searchRaw(query, domains, max = 20) {
     const p = searchProvider();
     if (!p) return { error: 'aucun service de recherche web configuré (TAVILY_API_KEY, SERPER_API_KEY, BRAVE_API_KEY ou SEARXNG_URL)' };
-    const norm1 = x => ({ title: x.title || '', url: x.url || x.link || '', description: x.content || x.snippet || x.description || '' });
-    const siteQ = query + ' (' + domains.map(d => 'site:' + d).join(' OR ') + ')';
+    const norm1 = x => ({ title: x.title || '', url: x.url || x.link || '', description: x.content || x.snippet || x.description || '', date: x.published_date || x.publishedDate || x.date || x.page_age || '' });
+    const siteQ = domains.length ? query + ' (' + domains.map(d => 'site:' + d).join(' OR ') + ')' : query;
     let r;
     if (p.id === 'tavily') {
       r = await fetchJson('https://api.tavily.com/search', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + env('TAVILY_API_KEY') },
-        body: JSON.stringify({ api_key: env('TAVILY_API_KEY'), query, max_results: max, search_depth: 'basic', include_domains: domains }) }, 15000);
+        body: JSON.stringify({ api_key: env('TAVILY_API_KEY'), query, max_results: max, search_depth: 'basic', ...(domains.length ? { include_domains: domains } : {}) }) }, 15000);
       if (!r.ok) return { error: 'recherche Tavily indisponible (erreur ' + r.status + ')' };
       return { provider: p.label, results: (r.json?.results || []).map(norm1) };
     }
     if (p.id === 'tvly') {
-      const out = await new Promise(res => execFile(tvlyBin(), ['search', query, '--include-domains', domains.join(','), '--max-results', String(max), '--json'],
+      const out = await new Promise(res => execFile(tvlyBin(), ['search', query, ...(domains.length ? ['--include-domains', domains.join(',')] : []), '--max-results', String(max), '--json'],
         { timeout: 30000, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, PATH: process.env.PATH + ':/usr/local/bin:/opt/homebrew/bin' } }, (err, stdout, stderr) => res({ err, stdout, stderr })));
       if (out.err) return { error: 'recherche Tavily impossible (' + String(out.stderr || out.err.message).split('\n')[0].slice(0, 120) + ')' };
       try { const j = JSON.parse(out.stdout); return { provider: p.label, results: (Array.isArray(j) ? j : [j]).flatMap(x => x?.results || []).map(norm1) }; } catch { return { error: 'réponse Tavily illisible' }; }
@@ -572,6 +640,63 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
     if (!b.name) return res.status(400).json({ error: 'nom de société manquant' });
     if (!searchProvider()) return res.status(400).json({ error: 'Scan des sites d\'emploi désactivé : ajoute TAVILY_API_KEY (gratuit sur app.tavily.com) ou SERPER_API_KEY / BRAVE_API_KEY' });
     res.json(await webJobs(String(b.name).slice(0, 120), String(b.sigle || '').slice(0, 40), kwList(b.keywords)));
+  }));
+
+  /* ----- Projets (rachats, fusions, nouveaux sites, investissements) et certifications cités sur le web -----
+     Deux recherches par société ; seuls les titres et extraits du moteur sont lus. */
+  const PROJ = [
+    ['fusion', 'Fusion', /\bfusion|fusionn|rapprochement\b/i],
+    ['acquisition', 'Rachat, acquisition', /\brach[eè]t|acqui[eè]r|acquisition|reprise de|reprend|prend le contr[ôo]le|takeover|acquires?\b/i],
+    ['agrandissement', 'Agrandissement, nouveau site', /nouveau (site|si[èe]ge|campus|centre|data ?center|bureau)|nouvelle (usine|implantation|agence|site)|agrandi|extension|s'implante|implantation|inaugur|ouvre (un|une|son|sa)|ouverture d'(un|une)|d[ée]m[ée]nag/i],
+    ['investissement', 'Investissement, levée de fonds', /\binvesti(t|ra|ssent)\b|plan d'investissement|investissement de \d|investir \d|l[èe]ve \d|lev[ée]e de fonds|tour de table/i],
+    ['recrutement', 'Plan de recrutement', /recrute (plus de )?\d|embauch|\d+ (recrutements|postes|emplois)/i],
+  ];
+  const CERTS = [
+    ['ISO 27001', /iso[\s/-]*(iec[\s-]*)?27001/i], ['ISO 27701', /iso[\s/-]*27701/i], ['ISO 22301', /iso[\s/-]*22301/i], ['HDS', /\bHDS\b|h[ée]bergeur de donn[ée]es de sant[ée]/i],
+    ['SecNumCloud', /secnumcloud/i], ['PASSI', /\bPASSI\b/], ['PCI DSS', /pci[\s-]?dss/i], ['SOC 2', /soc ?2\b/i], ['TISAX', /tisax/i],
+    ['DORA', /\bDORA\b/], ['NIS2', /\bNIS ?2\b/i], ['Cybersecurity Act / EUCS', /\bEUCS\b|cybersecurity act/i], ['ExpertCyber', /expertcyber/i],
+  ];
+  function webProjects(name, sigle) {
+    const label = (String(sigle || '').length >= 3 ? sigle : String(name || '').replace(/\(.*?\)/g, ' ').replace(/\b(SA|SAS|SE|SARL|SASU|FRANCE)\b/g, '')).replace(/\s+/g, ' ').trim();
+    return cached('proj:' + label.toLowerCase(), async () => {
+      const names = [label, name, sigle].map(norm).filter(n => n.length >= 3);
+      const runs = await Promise.all([
+        searchRaw(`"${label}" rachat OR acquisition OR fusion OR "nouveau site" OR agrandissement OR implantation OR investissement`, [], 15),
+        searchRaw(`"${label}" certification "ISO 27001" OR SecNumCloud OR HDS OR "PCI DSS" OR "SOC 2" OR TISAX OR DORA OR NIS2`, [], 15),
+      ]);
+      const err = runs.every(r => r.error) ? runs[0].error : '';
+      const year = new Date().getFullYear(), news = [], certs = new Map(), seen = new Set();
+      for (const [i, run] of runs.entries()) for (const x of run.results || []) {
+        const text = (x.title + ' ' + x.description).replace(/\s+/g, ' '), nt = norm(text);
+        if (!names.some(n => nt.includes(n)) || seen.has(x.url + i)) continue; // la société doit être citée
+        seen.add(x.url + i);
+        let site = ''; try { site = new URL(x.url).hostname.replace(/^www\./, ''); } catch {}
+        if (/(^|\.)(linkedin|x|twitter|facebook|instagram|youtube|tiktok|tavily)\.com$/.test(site) || /forum|author at|company profile|stock performance/i.test(x.title)) continue; // réseaux sociaux, forums, fiches génériques
+        for (const [c, re] of CERTS) if (re.test(text) && !certs.has(c)) certs.set(c, { name: c, url: x.url, site, snippet: x.description.replace(/\s+/g, ' ').slice(0, 200) });
+        if (i !== 0) continue;
+        const BUYBACK = /rach[aeè]t\w* d(e ses |['’]|es )actions|actions (propres|rachet[ée]es)|programme de rachat|share buyback|droits de vote|annul\w* (des )?actions|annule [\d,.]+ ?% du capital|auto-d[ée]tenues|r[ée]affectation d['’]actions/i; // rachat d'actions ≠ rachat de société
+        if (BUYBACK.test(x.title) || /^https?:|\.pdf$/i.test(x.title.trim()) || /wikip[ée]dia|siret|siren|bilan gratuit|cours (de l['’])?action|cotation/i.test(x.title + ' ' + site)) continue;
+        const clean = text.replace(new RegExp(BUYBACK.source, 'gi'), ' ');
+        const types = PROJ.filter(([, , re]) => re.test(clean)).map(([id, lbl]) => ({ id, label: lbl }));
+        if (!types.length) continue;
+        // Année : celle de l'adresse de la page ou de la date de publication, sinon la plus récente citée dans le texte.
+        const fromUrl = x.url.match(/[/_-](20[12]\d)[/_-](0[1-9]|1[0-2])\b/), fromDate = String(x.date).match(/\b20[12]\d\b/);
+        const years = (text.match(/\b20[12]\d\b/g) || []).map(Number).filter(y => y <= year);
+        const y = fromUrl ? +fromUrl[1] : fromDate ? +fromDate[0] : null, cited = years.length ? Math.max(...years) : null;
+        if ((y || cited) && (y || cited) < year - 3) continue; // actualité trop ancienne
+        const inTitle = PROJ.some(([, , re]) => re.test(x.title.replace(new RegExp(BUYBACK.source, 'gi'), ' '))); // un vrai article parle du projet dès son titre
+        news.push({ inTitle, title: x.title.slice(0, 160), url: x.url, site, year: y, date: String(x.date || '').slice(0, 10), types, snippet: x.description.replace(/\s+/g, ' ').slice(0, 220) });
+      }
+      const AGG = /mergr|tracxn|fusacq|pitchbook|cbinsights|crunchbase|boursedirect|infinance|capitol|fashionunited/; // annuaires et fils génériques : après les vrais articles
+      news.sort((a, b) => b.inTitle - a.inTitle || AGG.test(a.site) - AGG.test(b.site) || (b.year || 0) - (a.year || 0));
+      return { news: news.slice(0, 8), certs: [...certs.values()], provider: runs.find(r => r.provider)?.provider || '', error: err, at: Date.now() };
+    }, v => !v.error);
+  }
+  app.post('/api/prospects/projects', safe(async (req, res) => {
+    const b = req.body || {};
+    if (!b.name) return res.status(400).json({ error: 'nom de société manquant' });
+    if (!searchProvider()) return res.status(400).json({ error: 'Recherche web désactivée : ajoute TAVILY_API_KEY (gratuit sur app.tavily.com) ou SERPER_API_KEY / BRAVE_API_KEY' });
+    res.json(await webProjects(String(b.name).slice(0, 120), String(b.sigle || '').slice(0, 40)));
   }));
 
   /* ----- Recherche web du nom du RSSI (Brave Search, ~1 000 recherches/mois offertes) -----
