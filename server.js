@@ -491,7 +491,7 @@ app.post('/api/verify-phone', (req, res) => {
 
 /* ---------- Prospection RSSI (voir prospection.js) ---------- */
 const pros = registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFFECTIF, formatsFile: (process.env.DATA_DIR ? process.env.DATA_DIR.replace(/\/+$/, '') + '/' : '') + 'formats-email.json' });
-app.get('/api/prospects/sectors', (req, res) => res.json(Object.fromEntries(Object.entries(SECTORS).map(([k, v]) => [k, v.label]))));
+app.get('/api/prospects/sectors', (req, res) => res.json(Object.entries(SECTORS).map(([key, v]) => ({ key, label: v.label, group: v.group, cyber: !!v.cyber }))));
 
 /* ---------- Envoi SMTP (contrôlé, message par message) ---------- */
 let transporter = null;

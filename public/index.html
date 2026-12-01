@@ -177,6 +177,7 @@
     <div class="ptool hidden" id="pTools">
       <label class="check"><input type="checkbox" id="pAll"> Tout sélectionner</label>
       <label class="check"><input type="checkbox" id="pHide" checked> Masquer les sociétés à écarter</label>
+      <select id="pInd" style="width:auto" title="Filtrer les résultats par industrie"></select>
       <select id="pSort" style="width:auto"><option value="score">Trier par score</option><option value="ca">Trier par chiffre d'affaires</option><option value="growth">Trier par croissance</option><option value="eff">Trier par effectif</option><option value="name">Trier par nom</option></select>
       <span style="flex:1"></span>
       <button class="btn ghost" id="pJobsAll" title="Cherche les offres d'alternance de chaque société sélectionnée sur les sites d'emploi (2 recherches web par société)">Scanner les offres</button>
@@ -945,6 +946,7 @@ function pTags(p){
   else if(altCount(p))t.push(B("b-ok","Recrute en alternance ("+altCount(p)+")"));
   else if(p.jobs)t.push(B(p.jobs.offers&&p.jobs.offers.length?"b-warn":"b-wait",p.jobs.offers&&p.jobs.offers.length?"Recrute (hors alternance)":"Aucune offre trouvée"));
   if(p.fin&&p.fin.g!=null)t.push(B(GROW[p.fin.level][0],GROW[p.fin.level][1]+" "+esc(p.fin.label)+" "+pct(p.fin.g)+(p.fin.cagr!=null?"/an":"")));
+  if(p.industry)t.push(B("b-wait","🏭 "+esc(p.industry)));
   if(p.nis2)t.push(B("b-wait","NIS2"));
   if(p.procedure&&p.procedure.recent&&!sc.excluded)t.push(B("b-warn","Procédure collective"));
   const c=pContact(p);
@@ -1001,11 +1003,14 @@ function pItem(p){
 }
 function pShown(){
   const hide=$("pHide").checked,sort=$("pSort").value;
-  const list=PROS.filter(p=>!hide||!pScore(p).excluded);
+  const ind=$("pInd").value,list=PROS.filter(p=>(!hide||!pScore(p).excluded)&&(!ind||(p.industry||"Autre")===ind));
   const k={score:p=>-pScore(p).s,ca:p=>-(p.ca||0),growth:p=>-(p.fin&&p.fin.g!=null?p.fin.g:p.growth!=null?p.growth:-9),eff:p=>-(EFF_RANK[p.effCode]||0),name:p=>p.name}[sort];
   return list.sort((a,b)=>{const x=k(a),y=k(b);return typeof x==="string"?x.localeCompare(y):x-y;});
 }
 function pRender(){
+  const cnt={};PROS.forEach(p=>{const k=p.industry||"Autre";cnt[k]=(cnt[k]||0)+1;});
+  const iv=cnt[$("pInd").value]?$("pInd").value:"";
+  $("pInd").innerHTML='<option value="">Toutes les industries ('+PROS.length+")</option>"+Object.entries(cnt).sort((a,b)=>b[1]-a[1]).map(([k,n])=>`<option value="${esc(k)}">${esc(k)} (${n})</option>`).join("");$("pInd").value=iv;
   const shown=pShown(),nSel=[...PSEL].filter(s=>pBy(s)).length,excl=PROS.filter(p=>pScore(p).excluded).length;
   $("pList").innerHTML=PROS.length?(shown.length?shown.map(pItem).join(""):'<div class="empty">Toutes les sociétés trouvées sont à écarter (procédure collective).</div>'):"";
   $("pTools").classList.toggle("hidden",!PROS.length);
@@ -1027,7 +1032,7 @@ function pKeys(){
   $("pMode").querySelector('[data-p="recrute"]').title=CONFIG.ftReady===false?"Nécessite les clés France Travail":"";
 }
 async function pInit(){
-  try{const r=await fetch("/api/prospects/sectors");if(r.ok){const sec=await r.json();$("pSector").innerHTML=Object.entries(sec).map(([k,v])=>`<option value="${k}">${esc(v)}</option>`).join("");$("pSector").value="numerique";}}catch{}
+  try{const r=await fetch("/api/prospects/sectors");if(r.ok){const sec=await r.json(),gs=[...new Set(sec.map(x=>x.group))];$("pSector").innerHTML=gs.map(g=>`<optgroup label="${esc(g)}">`+sec.filter(x=>x.group===g).map(x=>`<option value="${x.key}"${x.cyber?" data-c":""}>${x.key==="cyber"?"🛡 ":""}${esc(x.label)}${x.cyber?" 🛡":""}</option>`).join("")+"</optgroup>").join("");$("pSector").value="numerique";}}catch{}
   try{const r=await fetch("/api/prospects/regions");if(r.ok){const rg=await r.json();$("pRegion").innerHTML='<option value="">Toute la France</option>'+Object.entries(rg).sort((a,b)=>a[1].localeCompare(b[1])).map(([k,v])=>`<option value="${k}">${esc(v)}</option>`).join("");}}catch{}
   try{const f=JSON.parse(localStorage.getItem("crm_pfiltres")||"{}");["pSector","pRegion","pDeps","pCity","pRadius","pSize","pCa","pKw","pQ"].forEach(id=>{if(f[id]!=null)$(id).value=f[id];});}catch{}
 }
@@ -1040,14 +1045,14 @@ async function pSearch(more){
   PBUSY=true;$("pSearch").disabled=true;$("pMore").disabled=true;$("pStatus").innerHTML='<span class="spin"></span> Recherche en cours…';
   try{
     const j=await pPost(PMODE==="recrute"?"/api/prospects/recruiting":"/api/prospects/search",body);
-    if(!more){PROS=[];PSEL.clear();POPEN.clear();}
+    if(!more){PROS=[];PSEL.clear();POPEN.clear();$("pInd").value="";}
     const have=new Set(PROS.map(p=>p.siren));
     j.results.forEach(p=>{if(!have.has(p.siren)){p.pick=null;PROS.push(p);}});
     PPAGE=j.page;PPAGES=j.pages;PLAST=j;
     const n=PROS.length,rec=PROS.filter(p=>p.offers&&p.offers.length).length;
     $("pStatus").textContent=PMODE==="recrute"
       ?j.offersSeen+" offres analysées, "+(j.employers||0)+" employeurs nommés"+(j.anonymous?" ("+j.anonymous+" offres anonymes ignorées)":"")+" → "+n+" société"+(n>1?"s":"")+" retenue"+(n>1?"s":"")+" après tes filtres."
-      :(j.near?n+" société"+(n>1?"s":"")+" avec un établissement à moins de "+j.near.radius+" km de "+j.near.name+" (les plus grandes d'abord)":j.total.toLocaleString("fr-FR")+" société"+(j.total>1?"s":"")+" correspondent · "+n+" affichée"+(n>1?"s":""))+(j.offersSeen!=null?" · "+rec+" recrute"+(rec>1?"nt":"")+" en alternance ("+j.offersSeen+" offres analysées)":"")+(j.ftError?" · France Travail : "+j.ftError:"");
+      :(j.near?n+" société"+(n>1?"s":"")+" avec un établissement à moins de "+j.near.radius+" km de "+j.near.name+" (les plus grandes d'abord)":j.total.toLocaleString("fr-FR")+" société"+(j.total>1?"s":"")+" correspondent · "+n+" affichée"+(n>1?"s":""))+(body.sector==="cyber"?" · scan de "+$("pSector").querySelectorAll("option[data-c]").length+" industries, quelques sociétés de chacune (« Charger plus de résultats » pour continuer)":"")+(j.offersSeen!=null?" · "+rec+" recrute"+(rec>1?"nt":"")+" en alternance ("+j.offersSeen+" offres analysées)":"")+(j.ftError?" · France Travail : "+j.ftError:"");
   }catch(e){$("pStatus").textContent="";toast("Recherche impossible : "+e.message,"bad");}
   PBUSY=false;$("pSearch").disabled=false;$("pMore").disabled=false;pRender();
 }
@@ -1071,7 +1076,7 @@ $("pMode").onclick=e=>{const b=e.target.closest("[data-p]");if(!b||PBUSY)return;
 $("pSearch").onclick=()=>pSearch(false);$("pMore").onclick=()=>pSearch(true);
 let CITY_T;$("pCity").addEventListener("input",()=>{clearTimeout(CITY_T);const q=$("pCity").value.trim();if(q.length<2||/\(\d/.test(q))return;CITY_T=setTimeout(async()=>{try{const r=await fetch("/api/prospects/cities?q="+encodeURIComponent(q));const l=r.ok?await r.json():[];$("pCities").innerHTML=l.map(c=>`<option value="${esc(c.name+" ("+c.cp+")")}">`).join("");}catch{}},250);});
 ["pDeps","pQ","pKw","pCity"].forEach(id=>$(id).addEventListener("keydown",e=>{if(e.key==="Enter")pSearch(false);}));
-$("pHide").onchange=pRender;$("pSort").onchange=pRender;
+$("pHide").onchange=pRender;$("pInd").onchange=pRender;$("pSort").onchange=pRender;
 $("pAll").onchange=()=>{pShown().forEach(p=>$("pAll").checked?PSEL.add(p.siren):PSEL.delete(p.siren));pRender();};
 $("pList").onclick=e=>{
   const it=e.target.closest(".item");if(!it)return;
@@ -1126,8 +1131,8 @@ $("pAdd").onclick=()=>{
 };
 $("pExport").onclick=()=>{
   const cell=v=>{v=v==null?"":String(v);return /[";\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;};
-  const head=["entreprise","siren","ville","effectif","chiffre_affaires","annee_ca","resultat_net","departement","region","distance_km","offres_sites_emploi","evolution_ca","croissance_annuelle","tendance","benefices","forme_juridique","opco","naf","nis2","offres_alternance","procedure_collective","score","contact","poste","email","source_contact","dirigeants"];
-  const rows=pShown().map(p=>{const c=pContact(p),sc=pScore(p);return [p.name,p.siren,p.city,p.effectif,p.ca,p.caYear,p.resultat,(p.loc&&p.loc.dep)||"",(p.loc&&p.loc.region)||"",p.loc&&p.loc.nearest?p.loc.nearest.km:"",p.jobs?(p.jobs.offers||[]).map(o=>o.kind+" : "+o.title+" ("+o.site+") "+o.url).join(" | "):"",p.growth==null?"":Math.round(p.growth*100)+" %",p.fin&&p.fin.cagr!=null?pct(p.fin.cagr,1)+"/an sur "+p.fin.span+" ans":"",p.fin&&p.fin.label||"",p.fin&&p.fin.profitYears?p.fin.profitable+"/"+p.fin.profitYears:"",p.info?p.info.forme:"",p.info&&p.info.opco?"oui":"",p.naf,p.nis2?"oui":"non",
+  const head=["entreprise","siren","ville","effectif","chiffre_affaires","annee_ca","resultat_net","departement","region","distance_km","offres_sites_emploi","evolution_ca","croissance_annuelle","tendance","benefices","forme_juridique","opco","industrie","naf","nis2","offres_alternance","procedure_collective","score","contact","poste","email","source_contact","dirigeants"];
+  const rows=pShown().map(p=>{const c=pContact(p),sc=pScore(p);return [p.name,p.siren,p.city,p.effectif,p.ca,p.caYear,p.resultat,(p.loc&&p.loc.dep)||"",(p.loc&&p.loc.region)||"",p.loc&&p.loc.nearest?p.loc.nearest.km:"",p.jobs?(p.jobs.offers||[]).map(o=>o.kind+" : "+o.title+" ("+o.site+") "+o.url).join(" | "):"",p.growth==null?"":Math.round(p.growth*100)+" %",p.fin&&p.fin.cagr!=null?pct(p.fin.cagr,1)+"/an sur "+p.fin.span+" ans":"",p.fin&&p.fin.label||"",p.fin&&p.fin.profitYears?p.fin.profitable+"/"+p.fin.profitYears:"",p.info?p.info.forme:"",p.info&&p.info.opco?"oui":"",p.industry||"",p.naf,p.nis2?"oui":"non",
     p.offers?p.offers.map(o=>o.title).join(" | "):"",p.procedure&&p.procedure.nature?p.procedure.nature+" "+frD(p.procedure.date):"",sc.excluded?"à écarter":sc.s,c?c.name:"",c?c.position:"",c?c.email:"",c?c.source:"",(p.leaders||[]).map(l=>l.name+" ("+l.role+")").join(", ")].map(cell).join(";");});
   const blob=new Blob(["﻿"+head.join(";")+"\n"+rows.join("\n")],{type:"text/csv;charset=utf-8"});
   const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="prospects-rssi.csv";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);

@@ -53,20 +53,74 @@ function growthOf(rows) {
 }
 
 // Secteurs proposés. nis2 = secteur concerné par la directive NIS2 (obligations de cybersécurité renforcées → besoin de RSSI).
+const SECTION_OF = [[1, 3, 'A'], [5, 9, 'B'], [10, 33, 'C'], [35, 35, 'D'], [36, 39, 'E'], [41, 43, 'F'], [45, 47, 'G'], [49, 53, 'H'], [55, 56, 'I'], [58, 63, 'J'], [64, 66, 'K'], [68, 68, 'L'], [69, 75, 'M'], [77, 82, 'N'], [84, 84, 'O'], [85, 85, 'P'], [86, 88, 'Q'], [90, 93, 'R'], [94, 96, 'S'], [97, 98, 'T'], [99, 99, 'U']];
+function sectionOf(naf) { const d = parseInt(naf, 10); return (SECTION_OF.find(([a, b]) => d >= a && d <= b) || [])[2] || ''; }
+// Catégories d'industrie, regroupées. naf = liste de codes NAF, section = section NAF entière (lettre).
+// cyber: true = industrie où l'on trouve des équipes ou des métiers de cybersécurité (incluse dans le scan global « cyber »).
+const G_ALL = 'Scan global', G_NUM = 'Numérique et cybersécurité', G_FIN = 'Banque, assurance, finance', G_CRIT = 'Infrastructures critiques (NIS2)',
+  G_SANTE = 'Santé', G_IND = 'Industrie', G_SERV = 'Services aux entreprises', G_PUB = 'Secteur public, éducation, défense', G_COM = 'Commerce, médias, autres';
 export const SECTORS = {
-  tous: { label: 'Tous secteurs' },
-  numerique: { label: 'Numérique : ESN, éditeurs, hébergeurs', naf: '62.01Z,62.02A,62.02B,62.03Z,62.09Z,63.11Z,63.12Z,58.29A,58.29B,58.29C' },
-  telecom: { label: 'Télécoms', naf: '61.10Z,61.20Z,61.30Z,61.90Z' },
-  finance: { label: 'Banque, assurance, finance', section: 'K' },
-  sante: { label: 'Santé (hôpitaux, cliniques, labos)', section: 'Q' },
-  energie: { label: 'Énergie', section: 'D' },
-  eau: { label: 'Eau, déchets', section: 'E' },
-  transport: { label: 'Transport, logistique', section: 'H' },
-  industrie: { label: 'Industrie', section: 'C' },
-  commerce: { label: 'Commerce, distribution', section: 'G' },
-  conseil: { label: 'Conseil, ingénierie', naf: '70.22Z,71.12A,71.12B,74.90B' },
-  public: { label: 'Administration, collectivités', section: 'O' },
+  cyber: { label: 'Toutes les industries où l\'on trouve de la cybersécurité', group: G_ALL, all: true },
+  tous: { label: 'Tous secteurs, sans filtre', group: G_ALL },
+  numerique: { label: 'Numérique : ESN, éditeurs, hébergeurs', tag: 'Numérique', group: G_NUM, cyber: true, naf: '62.01Z,62.02A,62.02B,62.03Z,62.09Z,63.11Z,63.12Z,58.21Z,58.29A,58.29B,58.29C' },
+  esn: { label: 'ESN et conseil en systèmes informatiques', tag: 'ESN', group: G_NUM, naf: '62.02A,62.02B,62.03Z,62.09Z' },
+  editeurs: { label: 'Éditeurs de logiciels', tag: 'Éditeur de logiciels', group: G_NUM, naf: '62.01Z,58.21Z,58.29A,58.29B,58.29C' },
+  cloud: { label: 'Hébergement, cloud, data centers', tag: 'Cloud, hébergement', group: G_NUM, naf: '63.11Z,63.12Z' },
+  telecom: { label: 'Télécoms', tag: 'Télécoms', group: G_NUM, cyber: true, naf: '61.10Z,61.20Z,61.30Z,61.90Z' },
+  securite: { label: 'Sécurité et systèmes de sécurité', tag: 'Sécurité', group: G_NUM, cyber: true, naf: '80.10Z,80.20Z,80.30Z' },
+  electronique: { label: 'Électronique, composants, matériel informatique', tag: 'Électronique', group: G_NUM, cyber: true, naf: '26.11Z,26.12Z,26.20Z,26.30Z,26.40Z,26.51A,26.51B,26.52Z,26.60Z,26.70Z,26.80Z' },
+  finance: { label: 'Banque, assurance, finance (tout)', tag: 'Finance', group: G_FIN, cyber: true, section: 'K' },
+  banque: { label: 'Banques', tag: 'Banque', group: G_FIN, naf: '64.11Z,64.19Z,64.20Z,64.30Z,64.91Z,64.92Z,64.99Z' },
+  assurance: { label: 'Assurances, mutuelles', tag: 'Assurance', group: G_FIN, naf: '65.11Z,65.12Z,65.20Z,65.30Z,66.21Z,66.22Z,66.29Z' },
+  marches: { label: 'Gestion d\'actifs, marchés, paiement', tag: 'Services financiers', group: G_FIN, naf: '66.11Z,66.12Z,66.19A,66.19B,66.30Z' },
+  energie: { label: 'Énergie : électricité, gaz', tag: 'Énergie', group: G_CRIT, cyber: true, section: 'D' },
+  petrole: { label: 'Pétrole, gaz, raffinage', tag: 'Pétrole et gaz', group: G_CRIT, cyber: true, naf: '06.10Z,06.20Z,09.10Z,19.20Z' },
+  eau: { label: 'Eau, assainissement, déchets', tag: 'Eau, déchets', group: G_CRIT, cyber: true, section: 'E' },
+  transport: { label: 'Transport, logistique (tout)', tag: 'Transport', group: G_CRIT, cyber: true, section: 'H' },
+  aerien: { label: 'Transport aérien, aéroports', tag: 'Aérien', group: G_CRIT, naf: '51.10Z,51.21Z,51.22Z,52.23Z' },
+  ferroviaire: { label: 'Ferroviaire, transport urbain', tag: 'Ferroviaire', group: G_CRIT, naf: '49.10Z,49.20Z,49.31Z,52.21Z' },
+  maritime: { label: 'Maritime, ports', tag: 'Maritime', group: G_CRIT, naf: '50.10Z,50.20Z,50.30Z,50.40Z,52.22Z' },
+  logistique: { label: 'Logistique, entreposage, poste', tag: 'Logistique', group: G_CRIT, naf: '52.10A,52.10B,52.24A,52.24B,52.29A,52.29B,53.10Z,53.20Z,49.41A,49.41B' },
+  sante: { label: 'Santé et médico-social (tout)', tag: 'Santé', group: G_SANTE, cyber: true, section: 'Q' },
+  hopitaux: { label: 'Hôpitaux et cliniques', tag: 'Hôpital, clinique', group: G_SANTE, naf: '86.10Z' },
+  labos: { label: 'Laboratoires d\'analyses, imagerie', tag: 'Laboratoire', group: G_SANTE, naf: '86.90B,86.90A,86.22B' },
+  pharma: { label: 'Pharmacie, dispositifs médicaux', tag: 'Pharmacie', group: G_SANTE, cyber: true, naf: '21.10Z,21.20Z,32.50A,32.50B,46.46Z' },
+  industrie: { label: 'Industrie manufacturière (tout)', tag: 'Industrie', group: G_IND, cyber: true, section: 'C' },
+  aero: { label: 'Aéronautique, spatial, défense', tag: 'Aéronautique, défense', group: G_IND, naf: '30.30Z,30.40Z,25.40Z,33.16Z' },
+  auto: { label: 'Automobile', tag: 'Automobile', group: G_IND, naf: '29.10Z,29.20Z,29.31Z,29.32Z' },
+  chimie: { label: 'Chimie', tag: 'Chimie', group: G_IND, naf: '20.11Z,20.12Z,20.13A,20.13B,20.14Z,20.15Z,20.16Z,20.17Z,20.20Z,20.30Z,20.41Z,20.42Z,20.51Z,20.52Z,20.53Z,20.59Z,20.60Z' },
+  machines: { label: 'Machines, équipements électriques', tag: 'Machines', group: G_IND, naf: '27.11Z,27.12Z,27.20Z,27.31Z,27.32Z,27.33Z,27.40Z,27.51Z,27.52Z,27.90Z,28.11Z,28.12Z,28.13Z,28.14Z,28.15Z,28.21Z,28.22Z,28.23Z,28.24Z,28.25Z,28.29A,28.29B,28.30Z,28.41Z,28.49Z,28.91Z,28.92Z,28.93Z,28.94Z,28.95Z,28.96Z,28.99A,28.99B' },
+  agro: { label: 'Agroalimentaire', tag: 'Agroalimentaire', group: G_IND, naf: '10.11Z,10.12Z,10.13A,10.13B,10.20Z,10.31Z,10.32Z,10.39A,10.39B,10.41A,10.51A,10.51B,10.51C,10.51D,10.52Z,10.61A,10.62Z,10.71A,10.71C,10.72Z,10.73Z,10.82Z,10.83Z,10.84Z,10.85Z,10.86Z,10.89Z,10.91Z,10.92Z,11.01Z,11.02A,11.02B,11.05Z,11.07A,11.07B' },
+  conseil: { label: 'Conseil en management, audit', tag: 'Conseil, audit', group: G_SERV, cyber: true, naf: '70.22Z,70.21Z,69.20Z,74.90B' },
+  ingenierie: { label: 'Ingénierie, essais, R&D', tag: 'Ingénierie, R&D', group: G_SERV, cyber: true, naf: '71.12A,71.12B,71.20A,71.20B,72.11Z,72.19Z' },
+  juridique: { label: 'Juridique, notariat', tag: 'Juridique', group: G_SERV, naf: '69.10Z' },
+  interim: { label: 'Intérim, recrutement', tag: 'Recrutement', group: G_SERV, naf: '78.10Z,78.20Z,78.30Z' },
+  public: { label: 'Administration, collectivités (tout)', tag: 'Secteur public', group: G_PUB, cyber: true, section: 'O' },
+  defense: { label: 'Défense, ordre public', tag: 'Défense', group: G_PUB, naf: '84.22Z,84.24Z,84.25Z' },
+  enseignement: { label: 'Enseignement supérieur, recherche publique', tag: 'Enseignement, recherche', group: G_PUB, cyber: true, naf: '85.42Z,85.41Z,72.19Z' },
+  ecommerce: { label: 'E-commerce, vente à distance', tag: 'E-commerce', group: G_COM, cyber: true, naf: '47.91A,47.91B' },
+  distribution: { label: 'Grande distribution', tag: 'Grande distribution', group: G_COM, cyber: true, naf: '47.11D,47.11F,46.39B,46.90Z' },
+  commerce: { label: 'Commerce (tout)', tag: 'Commerce', group: G_COM, section: 'G' },
+  medias: { label: 'Médias, édition, audiovisuel', tag: 'Médias', group: G_COM, cyber: true, naf: '58.11Z,58.13Z,58.14Z,59.11A,59.11B,60.10Z,60.20A,60.20B,63.91Z' },
+  jeux: { label: 'Jeux d\'argent, jeux vidéo', tag: 'Jeux', group: G_COM, cyber: true, naf: '92.00Z,58.21Z' },
+  immobilier: { label: 'Immobilier, BTP', tag: 'Immobilier, BTP', group: G_COM, naf: '68.10Z,68.20A,68.20B,68.31Z,68.32A,41.20A,41.20B,42.11Z,42.22Z' },
 };
+// Scan « cyber » : sections entières + codes NAF hors de ces sections (deux requêtes à l'annuaire).
+const CYBER = (() => {
+  const cats = Object.values(SECTORS).filter(s => s.cyber);
+  const sections = [...new Set(cats.filter(s => s.section).map(s => s.section))];
+  const naf = [...new Set(cats.flatMap(s => s.naf ? s.naf.split(',') : []))].filter(n => !sections.includes(sectionOf(n)));
+  return { cats, section: sections.join(','), naf: naf.join(',') };
+})();
+// Catégorie la plus précise d'un code NAF (liste de codes d'abord, puis section).
+export function industryOf(naf) {
+  if (!naf) return '';
+  const cats = Object.values(SECTORS).filter(s => s.tag);
+  const hit = cats.find(s => s.naf && s.naf.split(',').includes(naf) && !s.cyber) || cats.find(s => s.naf && s.naf.split(',').includes(naf)) || cats.find(s => s.section === sectionOf(naf));
+  return hit ? hit.tag : '';
+}
+const inSector = (s, naf) => !s || s.all ? (!s?.all || CYBER.naf.split(',').includes(naf) || CYBER.section.split(',').includes(sectionOf(naf)))
+  : (!s.section || (naf && s.section.split(',').includes(sectionOf(naf)))) && (!s.naf || s.naf.split(',').includes(naf));
 // NAF concernés par NIS2 (entités essentielles ou importantes), par préfixe de division.
 const NIS2_DIV = /^(35|36|37|38|39|49|50|51|52|53|61|62|63|64|65|66|84|86|20|21|26|27|28|29|30|10|11|80)\./;
 const isNis2 = naf => NIS2_DIV.test(String(naf || ''));
@@ -155,7 +209,7 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
     return {
       info, loc,
       siren: c.siren, name: c.nom_complet || c.nom_raison_sociale || '', sigle: c.sigle || '',
-      naf, nis2: isNis2(naf), effCode: c.tranche_effectif_salarie || '', effectif: EFFECTIF[c.tranche_effectif_salarie] || 'effectif non publié',
+      naf, industry: industryOf(naf), nis2: isNis2(naf), effCode: c.tranche_effectif_salarie || '', effectif: EFFECTIF[c.tranche_effectif_salarie] || 'effectif non publié',
       categorie: c.categorie_entreprise || '', ca, caYear: last || '', resultat: last ? fin[last]?.resultat_net ?? null : null,
       growth: ca && prevCa ? ca / prevCa - 1 : null,
       address: hidden(c.siege?.adresse) ? '' : c.siege?.adresse || '', city: hidden(c.siege?.libelle_commune) ? '' : c.siege?.libelle_commune || '', cp: c.siege?.code_postal || '',
@@ -281,12 +335,24 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
   const kwList = s => String(s || '').split(/[,;\n]+/).map(x => x.trim()).filter(Boolean);
   const depList = s => String(s || '').split(/[\s,;]+/).map(x => x.trim().toUpperCase()).filter(x => /^(\d{2,3}|2A|2B)$/.test(x));
 
+  // Plusieurs requêtes à l'annuaire fusionnées (sans doublon) ; les plus grandes sociétés d'abord quand il y en a plusieurs.
+  async function registryAll(list, path) {
+    if (list.length === 1) return registry(list[0], path);
+    const ds = await Promise.all(list.map(p => registry(p, path)));
+    const seen = new Set(), results = [];
+    for (const d of ds) for (const c of d.results || []) if (!seen.has(c.siren)) { seen.add(c.siren); results.push(c); }
+    results.sort((a, b) => (SIZE_RANK[b.tranche_effectif_salarie] ?? 0) - (SIZE_RANK[a.tranche_effectif_salarie] ?? 0));
+    return { results, total_results: ds.reduce((n, d) => n + (d.total_results || 0), 0), total_pages: Math.max(...ds.map(d => d.total_pages || 1)) };
+  }
+
   // Recherche par secteur / taille / CA / zone (annuaire), avec le signal de recrutement si France Travail est configuré.
   app.post('/api/prospects/search', safe(async (req, res) => {
     const b = req.body || {}, sector = SECTORS[b.sector] || SECTORS.tous, deps = depList(b.deps);
     const params = { etat_administratif: 'A', per_page: '25', page: String(Math.max(1, Math.min(40, +b.page || 1))), q: String(b.q || '').slice(0, 80) };
     if (sector.naf) params.activite_principale = sector.naf;
     if (sector.section) params.section_activite_principale = sector.section;
+    // Scan de toutes les industries « cyber » : une requête par industrie (quelques sociétés de chacune par page), résultats fusionnés.
+    const variants = sector.all ? CYBER.cats.map(s => s.naf ? { activite_principale: s.naf } : { section_activite_principale: s.section }) : [{}];
     if (deps.length) params.departement = deps.join(',');
     if (REGIONS[b.region]) params.region = b.region;
     if (SIZES[b.size]?.length) params.tranche_effectif_salarie = SIZES[b.size].join(',');
@@ -299,20 +365,21 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
       if (!near) return res.status(400).json({ error: 'ville introuvable : « ' + String(b.city).slice(0, 60) + ' »' });
       near.radius = Math.min(50, Math.max(1, +b.radius || 20));
     }
-    if (!near && !params.q && !params.activite_principale && !params.section_activite_principale && !params.departement && !params.region && !params.tranche_effectif_salarie && !params.ca_min) {
+    if (!near && !sector.all && !params.q && !params.activite_principale && !params.section_activite_principale && !params.departement && !params.region && !params.tranche_effectif_salarie && !params.ca_min) {
       return res.status(400).json({ error: 'choisis au moins un critère (secteur, zone, taille, chiffre d\'affaires ou nom)' });
     }
     let data;
+    const perCat = near ? '5' : '3';
     if (near) {
       // La recherche géographique de l'annuaire ne filtre ni la taille ni le CA : on les applique ensuite.
       const np = { lat: String(near.lat), long: String(near.lon), radius: String(near.radius), per_page: '25', page: params.page };
       for (const k of ['activite_principale', 'section_activite_principale']) if (params[k]) np[k] = params[k];
-      data = await registry(np, '/near_point');
+      data = await registryAll(variants.map(v => ({ ...np, ...v, ...(sector.all ? { per_page: perCat } : {}) })), '/near_point');
       const minRank = Math.min(...(SIZES[b.size] || ['00']).map(c => SIZE_RANK[c] ?? 0));
       data.results = (data.results || []).filter(c => c.etat_administratif === 'A' && (!SIZES[b.size]?.length || (SIZE_RANK[c.tranche_effectif_salarie] ?? 0) >= minRank)
         && (!(+b.caMin > 0) || Object.values(c.finances || {}).some(f => f?.ca >= +b.caMin))
         && (!deps.length || deps.includes(c.siege?.departement) || (c.matching_etablissements || []).some(e => deps.includes(String(e.code_postal || '').slice(0, 2)))));
-    } else data = await registry(params);
+    } else data = await registryAll(variants.map(v => ({ ...params, ...v, ...(sector.all ? { per_page: perCat } : {}) })));
     let offers = null, ftError = '';
     if (ftReady() && b.withJobs !== false) {
       const ftDeps = deps.length ? deps : near?.dep ? [near.dep] : [];
@@ -360,8 +427,7 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
     const minRank = SIZE_RANK[(SIZES[b.size] || [])[0]] ?? 0, caMin = +b.caMin || 0;
     let list = [...found.values()].filter(c =>
       (!minRank || (SIZE_RANK[c.effCode] ?? 0) >= minRank) && (!caMin || c.ca == null || c.ca >= caMin) &&
-      (!SECTORS[b.sector]?.section || (c.naf && sectionOf(c.naf) === SECTORS[b.sector].section)) &&
-      (!SECTORS[b.sector]?.naf || SECTORS[b.sector].naf.split(',').includes(c.naf)));
+      inSector(SECTORS[b.sector], c.naf));
     list = await finish(list, offers);
     res.json({ results: list, total: list.length, page: 1, pages: 1, ftReady: true, offersSeen: offers.length, anonymous: offers.filter(o => !o.company && !o.siret).length, employers: byName.size });
   }));
@@ -776,5 +842,3 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
   return { ftReady, hunterReady: () => !!hunterKey(), webReady: () => !!searchProvider(), webProvider: () => searchProvider()?.label || '', learn, parseProfileTitle };
 }
 
-const SECTION_OF = [[1, 3, 'A'], [5, 9, 'B'], [10, 33, 'C'], [35, 35, 'D'], [36, 39, 'E'], [41, 43, 'F'], [45, 47, 'G'], [49, 53, 'H'], [55, 56, 'I'], [58, 63, 'J'], [64, 66, 'K'], [68, 68, 'L'], [69, 75, 'M'], [77, 82, 'N'], [84, 84, 'O'], [85, 85, 'P'], [86, 88, 'Q'], [90, 93, 'R'], [94, 96, 'S'], [97, 98, 'T'], [99, 99, 'U']];
-function sectionOf(naf) { const d = parseInt(naf, 10); return (SECTION_OF.find(([a, b]) => d >= a && d <= b) || [])[2] || ''; }
