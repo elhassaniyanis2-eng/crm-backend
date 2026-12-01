@@ -1099,8 +1099,8 @@ async function pSearch(more){
     const n=PROS.length,rec=PROS.filter(p=>p.offers&&p.offers.length).length;
     $("pStatus").textContent=PMODE==="recrute"
       ?j.offersSeen+" offres analysées, "+(j.employers||0)+" employeurs nommés"+(j.anonymous?" ("+j.anonymous+" offres anonymes ignorées)":"")+" → "+n+" société"+(n>1?"s":"")+" retenue"+(n>1?"s":"")+" après tes filtres."
-      :(j.near?n+" société"+(n>1?"s":"")+" avec un établissement à moins de "+j.near.radius+" km de "+j.near.name+" (les plus grandes d'abord)":j.total.toLocaleString("fr-FR")+" société"+(j.total>1?"s":"")+" correspondent · "+n+" affichée"+(n>1?"s":""))+(body.sector==="cyber"?" · scan de "+$("pSector").querySelectorAll("option[data-c]").length+" industries, quelques sociétés de chacune (« Charger plus de résultats » pour continuer)":"")+(j.offersSeen!=null?" · "+rec+" recrute"+(rec>1?"nt":"")+" en alternance ("+j.offersSeen+" offres analysées)":"")+(j.ftError?" · France Travail : "+j.ftError:"");
-  }catch(e){$("pStatus").textContent="";toast("Recherche impossible : "+e.message,"bad");}
+      :(j.near?n+" société"+(n>1?"s":"")+" avec un établissement à moins de "+j.near.radius+" km de "+j.near.name+" (les plus grandes d'abord)":j.total.toLocaleString("fr-FR")+" société"+(j.total>1?"s":"")+" correspondent · "+n+" affichée"+(n>1?"s":""))+(body.sector==="cyber"?" · scan de "+$("pSector").querySelectorAll("option[data-c]").length+" industries, quelques sociétés de chacune (« Charger plus de résultats » pour continuer)":"")+(j.offersSeen!=null?" · "+rec+" recrute"+(rec>1?"nt":"")+" en alternance ("+j.offersSeen+" offres analysées)":"")+(j.ftError?" · France Travail : "+j.ftError:"")+(j.failed?" · "+j.failed+" industrie"+(j.failed>1?"s":"")+" non chargée"+(j.failed>1?"s":"")+" (annuaire saturé, relance la recherche)":"");
+  }catch(e){$("pStatus").innerHTML='<span style="color:var(--bad)">Recherche impossible : '+esc(e.message)+"</span>";toast("Recherche impossible : "+e.message,"bad");}
   PBUSY=false;$("pSearch").disabled=false;$("pMore").disabled=false;pRender();
 }
 async function pFindOne(p,extra){

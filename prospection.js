@@ -184,7 +184,7 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
     for (let attempt = 0; attempt < 4; attempt++) {
       await apiSlot();
       const r = await fetchJson((path ? RE_API.replace(/\/search$/, path) : RE_API) + '?' + new URLSearchParams(params), {}, 12000);
-      if (r.status === 429) { await new Promise(res => setTimeout(res, 1000)); continue; }
+      if (r.status === 429) { await new Promise(res => setTimeout(res, 1000 * (attempt + 1))); continue; } // annuaire limité à 7 requêtes par seconde
       if (!r.ok) throw new Error('annuaire indisponible (erreur ' + r.status + ')');
       return r.json;
     }
@@ -406,11 +406,16 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
   // Plusieurs requêtes à l'annuaire fusionnées (sans doublon) ; les plus grandes sociétés d'abord quand il y en a plusieurs.
   async function registryAll(list, path) {
     if (list.length === 1) return registry(list[0], path);
-    const ds = await Promise.all(list.map(p => registry(p, path)));
+    // Une industrie qui échoue (annuaire saturé, délai dépassé) n'empêche pas d'afficher les autres.
+    const settled = [];
+    for (let i = 0; i < list.length; i += 5) settled.push(...await Promise.allSettled(list.slice(i, i + 5).map(p => registry(p, path)))); // 5 requêtes à la fois
+    const ds = settled.filter(x => x.status === 'fulfilled').map(x => x.value);
+    if (!ds.length) throw settled[0].reason;
+    if (ds.length < list.length) console.log(`  Annuaire : ${list.length - ds.length} recherche(s) sur ${list.length} en échec (${settled.find(x => x.status === 'rejected').reason.message})`);
     const seen = new Set(), results = [];
     for (const d of ds) for (const c of d.results || []) if (!seen.has(c.siren)) { seen.add(c.siren); results.push(c); }
     results.sort((a, b) => (SIZE_RANK[b.tranche_effectif_salarie] ?? 0) - (SIZE_RANK[a.tranche_effectif_salarie] ?? 0));
-    return { results, total_results: ds.reduce((n, d) => n + (d.total_results || 0), 0), total_pages: Math.max(...ds.map(d => d.total_pages || 1)) };
+    return { results, failed: list.length - ds.length, total_results: ds.reduce((n, d) => n + (d.total_results || 0), 0), total_pages: Math.max(...ds.map(d => d.total_pages || 1)) };
   }
 
   // Recherche par secteur / taille / CA / zone (annuaire), avec le signal de recrutement si France Travail est configuré.
@@ -463,7 +468,7 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
       }
       return x;
     }), offers);
-    res.json({ results: list, total: data.total_results || 0, page: +params.page, pages: data.total_pages || 1, ftReady: ftReady(), ftError, offersSeen: offers ? offers.length : null,
+    res.json({ results: list, total: data.total_results || 0, page: +params.page, pages: data.total_pages || 1, ftReady: ftReady(), ftError, offersSeen: offers ? offers.length : null, failed: data.failed || 0,
       near: near ? { name: near.name, radius: near.radius, filtered: list.length } : null });
   }));
 
