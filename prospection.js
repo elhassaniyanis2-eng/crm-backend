@@ -14,6 +14,38 @@ import { execFile } from 'node:child_process';
 
 const RE_API = 'https://recherche-entreprises.api.gouv.fr/search';
 const BODACC = 'https://bodacc-datadila.opendatasoft.com/api/explore/v2.1/catalog/datasets/annonces-commerciales/records';
+const RATIOS = 'https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/ratios_inpi_bce/records';
+
+// Forme juridique à partir du code INSEE (catégorie juridique).
+const legalForm = code => {
+  const c = String(code || '');
+  const exact = { 5710: 'SAS', 5720: 'SASU', 5498: 'EURL', 5499: 'SARL', 5785: 'SELAS', 5485: 'SELARL', 6540: 'SCI', 9220: 'Association' }[c];
+  if (exact) return exact;
+  return [[/^54/, 'SARL'], [/^5[56]/, 'SA'], [/^57/, 'SAS'], [/^52/, 'SNC'], [/^53/, 'Société en commandite'], [/^65/, 'Société civile'], [/^63/, 'Coopérative'],
+    [/^92/, 'Association'], [/^7[1-4]/, 'Établissement public / administration'], [/^1/, 'Entrepreneur individuel'], [/^4/, 'Personne morale de droit public']].find(([re]) => re.test(c))?.[1] || '';
+};
+
+// Indicateur de croissance à partir des comptes annuels (du plus ancien au plus récent).
+function growthOf(rows) {
+  if (!rows.length) return { years: [] };
+  const last = rows[rows.length - 1], prev = rows[rows.length - 2], first = rows[0];
+  const g1 = prev && prev.ca > 0 && last.ca != null ? last.ca / prev.ca - 1 : null;
+  const span = +last.year - +first.year;
+  const cagr = span >= 2 && first.ca > 0 && last.ca > 0 ? Math.pow(last.ca / first.ca, 1 / span) - 1 : null;
+  const g = cagr ?? g1; // tendance de fond si on a 3 ans ou plus, sinon dernière évolution
+  let level = 'inconnu', label = 'Croissance inconnue';
+  if (g != null) {
+    if (g >= 0.10) { level = 'forte'; label = 'Forte croissance'; }
+    else if (g >= 0.03) { level = 'hausse'; label = 'En croissance'; }
+    else if (g > -0.03) { level = 'stable'; label = 'Stable'; }
+    else if (g > -0.10) { level = 'baisse'; label = 'En recul'; }
+    else { level = 'forte-baisse'; label = 'Fort recul'; }
+  }
+  // Rentabilité : nombre d'années bénéficiaires et tendance du résultat.
+  const withRes = rows.filter(x => x.resultat != null), profitable = withRes.filter(x => x.resultat > 0).length;
+  const resTrend = withRes.length >= 2 ? Math.sign(withRes[withRes.length - 1].resultat - withRes[0].resultat) : 0;
+  return { years: rows, g1, cagr, span, g, level, label, profitable, profitYears: withRes.length, resTrend };
+}
 
 // Secteurs proposés. nis2 = secteur concerné par la directive NIS2 (obligations de cybersécurité renforcées → besoin de RSSI).
 export const SECTORS = {
@@ -76,7 +108,16 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
     const ca = last ? fin[last]?.ca ?? null : null, prevCa = prev ? fin[prev]?.ca ?? null : null;
     const naf = c.activite_principale || c.siege?.activite_principale || '';
     const hidden = v => /prot[ée]g[ée]/i.test(String(v || '')); // personne ou adresse non diffusée (opposition à la diffusion)
+    const cp = c.complements || {};
+    const info = {
+      forme: legalForm(c.nature_juridique), effYear: c.annee_tranche_effectif_salarie || '',
+      opco: !!c.siege?.a_opco, formation: !!cp.est_organisme_formation, qualiopi: !!cp.est_qualiopi,
+      egapro: !!cp.egapro_renseignee, ges: !!cp.bilan_ges_renseigne, ess: !!cp.est_ess, mission: !!cp.est_societe_mission,
+      idcc: (cp.liste_idcc || []).filter(x => x && x !== '9999').slice(0, 4), tva: (c.tva || [])[0] || '',
+      etabsTotal: c.nombre_etablissements || 0, region: c.siege?.region || '', dep: c.siege?.departement || '',
+    };
     return {
+      info,
       siren: c.siren, name: c.nom_complet || c.nom_raison_sociale || '', sigle: c.sigle || '',
       naf, nis2: isNis2(naf), effCode: c.tranche_effectif_salarie || '', effectif: EFFECTIF[c.tranche_effectif_salarie] || 'effectif non publié',
       categorie: c.categorie_entreprise || '', ca, caYear: last || '', resultat: last ? fin[last]?.resultat_net ?? null : null,
@@ -87,6 +128,28 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
         .slice(0, 6).map(d => ({ name: titleCase(((d.prenoms || '').split(/[ ,]+/)[0] + ' ' + d.nom).trim()), role: d.qualite || '' })),
       active: c.etat_administratif === 'A',
     };
+  }
+
+  /* ----- Comptes sur plusieurs années (ratios BCE / INPI, data.economie.gouv.fr, sans clé) ----- */
+  function financials(siren) {
+    return cached('fin:' + siren, async () => {
+      const r = await fetchJson(RATIOS + '?' + new URLSearchParams({ where: `siren="${siren}"`, order_by: 'date_cloture_exercice desc', limit: '12' }), {}, 9000);
+      if (!r.ok) throw new Error('ratios ' + r.status);
+      // Un exercice par année (le plus récent), du plus ancien au plus récent.
+      const byYear = new Map();
+      for (const x of r.json?.results || []) {
+        const y = String(x.date_cloture_exercice || '').slice(0, 4);
+        if (/^\d{4}$/.test(y) && x.chiffre_d_affaires != null && !byYear.has(y)) byYear.set(y, x);
+      }
+      let rows = [...byYear.entries()].sort((a, b) => a[0] - b[0]).map(([year, x]) => ({
+        year, ca: x.chiffre_d_affaires, resultat: x.resultat_net ?? null, ebe: x.ebe ?? null, margeEbe: x.marge_ebe ?? null,
+        autonomie: x.autonomie_financiere ?? null, endettement: x.taux_d_endettement ?? null, liquidite: x.ratio_de_liquidite ?? null,
+        clients: x.credit_clients_jours ?? null,
+      }));
+      // Un exercice recopié à l'identique de l'année précédente (comptes pas encore déposés) n'est pas un vrai exercice.
+      rows = rows.filter((x, i) => !(i && x.ca === rows[i - 1].ca && x.resultat === rows[i - 1].resultat && x.ebe === rows[i - 1].ebe));
+      return growthOf(rows.slice(-5));
+    }).catch(() => null);
   }
 
   /* ----- BODACC : dernière procédure collective ----- */
@@ -167,7 +230,11 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
     await Promise.all(Array.from({ length: Math.min(5, list.length) }, async () => {
       while (next < list.length) {
         const c = list[next++];
-        c.procedure = await procedure(c.siren);
+        [c.procedure, c.fin] = await Promise.all([procedure(c.siren), financials(c.siren)]);
+        const ly = c.fin?.years?.[c.fin.years.length - 1];
+        if (ly) { // comptes plus détaillés que l'annuaire : on aligne CA, résultat et évolution sur le dernier vrai exercice
+          c.ca = ly.ca; c.caYear = ly.year; c.resultat = ly.resultat; c.growth = c.fin.g1;
+        }
         if (offers) c.offers = offersFor(c, offers).slice(0, 8);
         c.jobLinks = jobLinks(c.sigle || c.name);
       }

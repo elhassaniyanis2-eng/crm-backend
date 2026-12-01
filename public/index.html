@@ -115,6 +115,12 @@
   .pgrid label small{font-weight:500;color:var(--muted);}
   .pchk{width:16px;height:16px;flex:none;accent-color:var(--brand);margin:0;cursor:pointer;}
   .score{font-variant-numeric:tabular-nums;font-weight:700;}
+  .blk.wide{grid-column:1/-1;} .finchart{display:block;max-width:100%;height:auto;margin:6px 0 4px;}
+  .growbox{display:inline-flex;flex-wrap:wrap;gap:6px 10px;align-items:baseline;padding:6px 10px;border-radius:8px;border:1px solid var(--line-2);background:var(--panel);margin-bottom:4px;}
+  .growbox.g-forte,.growbox.g-hausse{border-color:var(--ok-line);background:var(--ok-bg);color:var(--ok);} .growbox.g-baisse{border-color:var(--warn-line);background:var(--warn-bg);color:var(--warn);}
+  .growbox.g-forte-baisse{border-color:var(--bad-line);background:var(--bad-bg);color:var(--bad);} .growbox span{color:var(--ink-2);font-size:12px;}
+  .fintab{border-collapse:collapse;font-size:12px;margin:6px 0 10px;display:block;overflow-x:auto;max-width:100%;} .fintab th,.fintab td{padding:3px 10px;text-align:right;white-space:nowrap;border-bottom:1px solid var(--line);}
+  .fintab th{color:var(--muted);font-weight:600;} .fintab td:first-child{text-align:left;color:var(--muted);} .fintab .up{color:var(--ok);} .fintab .down{color:var(--bad);}
   .offer{display:block;margin-bottom:6px;} .offer a{color:var(--brand);text-decoration:none;font-weight:600;} .offer a:hover{text-decoration:underline;}
   .ct{display:flex;gap:8px;align-items:flex-start;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:#fff;margin-bottom:6px;cursor:pointer;font-size:12.5px;line-height:1.45;}
   .ct input{width:auto;margin-top:3px;accent-color:var(--brand);} .ct.on{border-color:var(--brand);background:var(--brand-soft);}
@@ -166,7 +172,7 @@
     <div class="ptool hidden" id="pTools">
       <label class="check"><input type="checkbox" id="pAll"> Tout sélectionner</label>
       <label class="check"><input type="checkbox" id="pHide" checked> Masquer les sociétés à écarter</label>
-      <select id="pSort" style="width:auto"><option value="score">Trier par score</option><option value="ca">Trier par chiffre d'affaires</option><option value="eff">Trier par effectif</option><option value="name">Trier par nom</option></select>
+      <select id="pSort" style="width:auto"><option value="score">Trier par score</option><option value="ca">Trier par chiffre d'affaires</option><option value="growth">Trier par croissance</option><option value="eff">Trier par effectif</option><option value="name">Trier par nom</option></select>
       <span style="flex:1"></span>
       <button class="btn ghost" id="pFind">Trouver les RSSI</button>
       <button class="btn ghost" id="pExport">Exporter</button>
@@ -809,6 +815,49 @@ loadConfig();
 // ================= Prospection RSSI =================
 let PROS=[],PMODE="registre",PPAGE=1,PPAGES=1,PBUSY=false,PLAST=null;const PSEL=new Set(),POPEN=new Set();
 const EFF_RANK={NN:0,"00":0,"01":1,"02":2,"03":3,"11":4,"12":5,"21":6,"22":7,"31":8,"32":9,"41":10,"42":11,"51":12,"52":13,"53":14};
+const pct=(v,d=0)=>{if(v==null)return "";const a=Math.abs(v*100).toFixed(d);return (+a===0?"":v>0?"+":"−")+a.replace(".",",")+" %";};
+const GROW={forte:["b-ok","↑"],hausse:["b-ok","↗"],stable:["b-wait","→"],baisse:["b-warn","↘"],"forte-baisse":["b-bad","↓"],inconnu:["b-wait","?"]};
+const eurS=v=>v==null?"—":(v<0?"−":"")+fmtEur(Math.abs(v));
+// Petit graphique en barres du chiffre d'affaires (et résultat net) par année.
+function finChart(ys){
+  const w=Math.max(160,ys.length*56),h=92,max=Math.max(...ys.map(y=>Math.abs(y.ca||0)),1),bw=26;
+  return `<svg class="finchart" viewBox="0 0 ${w} ${h+30}" width="${w}" height="${h+30}" role="img" aria-label="Chiffre d'affaires par année">${ys.map((y,i)=>{
+    const x=i*56+14,bh=Math.max(2,Math.round((y.ca||0)/max*h)),neg=y.resultat!=null&&y.resultat<0;
+    return `<rect x="${x}" y="${h-bh+6}" width="${bw}" height="${bh}" rx="3" fill="${i===ys.length-1?"var(--brand)":"var(--line-2,#c9d2e3)"}"><title>${y.year} : CA ${fmtEur(y.ca)}, résultat ${eurS(y.resultat)}</title></rect>
+      <text x="${x+bw/2}" y="${h+20}" text-anchor="middle" font-size="10" fill="var(--muted)">${y.year}</text>
+      <circle cx="${x+bw/2}" cy="${h+27}" r="2.5" fill="${y.resultat==null?"var(--muted)":neg?"var(--bad)":"var(--ok)"}"><title>résultat ${eurS(y.resultat)}</title></circle>`;}).join("")}</svg>`;
+}
+function finBlock(p){
+  const f=p.fin;
+  if(!f||!f.years||!f.years.length)return `<span class="k">${f===null?"Comptes détaillés indisponibles pour l'instant.":"Comptes non publiés (société dispensée ou confidentialité des comptes)."}</span>`;
+  const ys=f.years,l=ys[ys.length-1];
+  let h=`<div class="growbox g-${f.level}"><b>${GROW[f.level][1]} ${esc(f.label)}</b> <span>${f.cagr!=null?pct(f.cagr,1)+" par an en moyenne sur "+f.span+" ans":f.g1!=null?pct(f.g1,1)+" sur un an":"une seule année publiée"}${f.cagr!=null&&f.g1!=null?" · dernière année "+pct(f.g1,1):""}</span></div>`;
+  h+=finChart(ys);
+  h+=`<table class="fintab"><thead><tr><th></th>${ys.map(y=>"<th>"+y.year+"</th>").join("")}</tr></thead><tbody>
+    <tr><td>Chiffre d'affaires</td>${ys.map(y=>"<td>"+eurS(y.ca)+"</td>").join("")}</tr>
+    <tr><td>Évolution</td>${ys.map((y,i)=>{const pv=ys[i-1];const g=pv&&pv.ca>0&&y.ca!=null?y.ca/pv.ca-1:null;return `<td class="${g==null?"":g>=0?"up":"down"}">${g==null?"—":pct(g)}</td>`;}).join("")}</tr>
+    <tr><td>Résultat net</td>${ys.map(y=>`<td class="${y.resultat==null?"":y.resultat>=0?"up":"down"}">${eurS(y.resultat)}</td>`).join("")}</tr>
+    <tr><td>EBE</td>${ys.map(y=>"<td>"+eurS(y.ebe)+"</td>").join("")}</tr>
+    <tr><td>Marge d'EBE</td>${ys.map(y=>"<td>"+(y.margeEbe==null?"—":y.margeEbe.toFixed(1).replace(".",",")+" %")+"</td>").join("")}</tr>
+  </tbody></table>`;
+  const fx=v=>v==null?"":v.toFixed(1).replace(".",",");
+  h+=kv("Rentabilité :",f.profitYears?f.profitable+" exercice"+(f.profitable>1?"s":"")+" bénéficiaire"+(f.profitable>1?"s":"")+" sur "+f.profitYears+(f.resTrend>0?", résultat en hausse":f.resTrend<0?", résultat en baisse":""):"")
+    +kv("Autonomie financière :",l.autonomie==null?"":fx(l.autonomie)+" % des ressources sont des fonds propres"+(l.autonomie>=30?" (solide)":l.autonomie<15?" (faible)":""))
+    +kv("Délai de paiement clients :",l.clients==null?"":Math.round(l.clients)+" jours");
+  return h+`<span class="k">Source : comptes annuels déposés (ratios BCE / INPI, data.economie.gouv.fr).</span>`;
+}
+function infoBlock(p){
+  const i=p.info||{},yn=v=>v?"oui":"non";
+  const age=p.created?Math.floor((Date.now()-new Date(p.created))/31557600000):null;
+  return kv("Forme juridique :",i.forme)+kv("Âge :",age==null?"":age+" an"+(age>1?"s":"")+" (créée le "+frD(p.created)+")")
+    +kv("Effectif :",p.effectif+(i.effYear?" (déclaré en "+i.effYear+")":""))+kv("Établissements :",p.etabs?p.etabs+" ouvert"+(p.etabs>1?"s":"")+(i.etabsTotal>p.etabs?" sur "+i.etabsTotal+" au total":""):"")
+    +kv("Rattachée à un OPCO :",i.opco?"oui (peut faire financer l'alternance)":"non renseigné")
+    +kv("Organisme de formation :",i.formation?"oui"+(i.qualiopi?", certifié Qualiopi":""):"non")
+    +kv("Convention collective (IDCC) :",(i.idcc||[]).join(", "))
+    +kv("Index égalité femmes-hommes publié :",yn(i.egapro))+kv("Bilan carbone publié :",yn(i.ges))
+    +(i.ess?kv("Économie sociale et solidaire :","oui"):"")+(i.mission?kv("Société à mission :","oui"):"")
+    +kv("N° TVA :",i.tva);
+}
 const fmtEur=v=>v==null?"CA non publié":v>=1e9?(v/1e9).toFixed(1).replace(".",",")+" Md€":v>=1e6?Math.round(v/1e6)+" M€":Math.round(v/1e3)+" k€";
 const frD=d=>d?String(d).slice(0,10).split("-").reverse().join("/"):"";
 const pBy=s=>PROS.find(p=>p.siren===s);
@@ -835,8 +884,11 @@ function pScore(p){
   const r=EFF_RANK[p.effCode]||0;add(r>=12?15:r>=10?12:r>=8?9:r>=6?5:r>=5?2:0,"Effectif : "+p.effectif);
   if(p.offers&&p.offers.length)add(p.offers.length>=3?25:20,p.offers.length+" offre"+(p.offers.length>1?"s":"")+" d'alternance publiée"+(p.offers.length>1?"s":""));
   if(p.nis2)add(10,"Secteur concerné par la directive NIS2 (obligations de cybersécurité)");
-  if(p.growth>0)add(5,"Chiffre d'affaires en hausse (+"+Math.round(p.growth*100)+" %)");
-  if(p.resultat>0)add(5,"Société rentable (résultat positif)");
+  const gr=p.fin&&p.fin.g!=null?p.fin:null;
+  if(gr)add({forte:10,hausse:6,stable:2}[gr.level]||0,gr.label+" ("+pct(gr.g,1)+(gr.cagr!=null?" par an sur "+gr.span+" ans":" sur un an")+")");
+  else if(p.growth>0)add(5,"Chiffre d'affaires en hausse ("+pct(p.growth)+")");
+  if(gr&&gr.profitYears>=2&&gr.profitable===gr.profitYears)add(5,"Bénéficiaire chaque année ("+gr.profitYears+" exercices)");
+  else if(p.resultat>0)add(5,"Société rentable (résultat positif)");
   const c=pContact(p);
   if(c)add(c.kind==="rssi"?15:c.kind==="manuel"?12:c.kind==="it"?8:4,c.kind==="rssi"?"RSSI identifié":c.kind==="manuel"?"Contact saisi à la main":c.kind==="it"?"Responsable informatique identifié":"Contact identifié");
   return {s:Math.min(100,s),parts};
@@ -846,6 +898,7 @@ function pTags(p){
   const sc=pScore(p),t=[];
   t.push(B(sc.excluded?"b-bad":sc.s>=60?"b-ok":sc.s>=35?"b-warn":"b-wait",sc.excluded?"À écarter":'Score <span class="score">'+sc.s+"</span>"));
   if(p.offers&&p.offers.length)t.push(B("b-ok","Recrute en alternance ("+p.offers.length+")"));
+  if(p.fin&&p.fin.g!=null)t.push(B(GROW[p.fin.level][0],GROW[p.fin.level][1]+" "+esc(p.fin.label)+" "+pct(p.fin.g)+(p.fin.cagr!=null?"/an":"")));
   if(p.nis2)t.push(B("b-wait","NIS2"));
   if(p.procedure&&p.procedure.recent&&!sc.excluded)t.push(B("b-warn","Procédure collective"));
   const c=pContact(p);
@@ -861,6 +914,8 @@ function pMore(p){
     +kv("Dirigeants :",(p.leaders||[]).map(l=>l.name+(l.role?" ("+l.role+")":"")).join(", "))
     +kv("BODACC :",p.procedure&&p.procedure.nature?p.procedure.nature+" ("+frD(p.procedure.date)+")":p.procedure&&p.procedure.none?"aucune procédure collective publiée":"")
     }<div class="links">${lk("https://www.pappers.fr/entreprise/"+p.siren,"Pappers")}${lk("https://annuaire-entreprises.data.gouv.fr/entreprise/"+p.siren,"Annuaire officiel")}</div></div></div>`);
+  b.push(`<div class="blk wide"><h4>Chiffres clés et croissance</h4><div>${finBlock(p)}</div></div>`);
+  b.push(`<div class="blk"><h4>Informations clés</h4><div>${infoBlock(p)}</div></div>`);
   const jl=p.jobLinks||{};
   b.push(`<div class="blk"><h4>Recrutement en alternance</h4><div>${p.offers&&p.offers.length?p.offers.map(o=>`<span class="offer"><a href="${esc(o.url)}" target="_blank" rel="noopener noreferrer">${esc(o.title)}</a><br><span class="k">${esc([o.contrat,o.place,frD(o.date)].filter(Boolean).join(" · "))}</span></span>`).join("")
     :p.offers?'<span class="k">Aucune offre trouvée pour tes mots-clés parmi les offres France Travail.</span>':'<span class="k">Signal automatique désactivé (clé France Travail absente).</span>'}
@@ -883,7 +938,7 @@ function pMore(p){
   return b.join("");
 }
 function pItem(p){
-  const sub=[p.city,p.effectif,fmtEur(p.ca)].filter(Boolean).map(esc).join("  ·  ");
+  const sub=[p.city,p.effectif,fmtEur(p.ca)+(p.caYear?" ("+p.caYear+")":"")].filter(Boolean).map(esc).join("  ·  ");
   return `<div class="item s-${pState(p)} ${POPEN.has(p.siren)?"open":""}" data-s="${p.siren}">
     <div class="item-main">
       <input type="checkbox" class="pchk" data-act="sel" ${PSEL.has(p.siren)?"checked":""} aria-label="Sélectionner">
@@ -896,7 +951,7 @@ function pItem(p){
 function pShown(){
   const hide=$("pHide").checked,sort=$("pSort").value;
   const list=PROS.filter(p=>!hide||!pScore(p).excluded);
-  const k={score:p=>-pScore(p).s,ca:p=>-(p.ca||0),eff:p=>-(EFF_RANK[p.effCode]||0),name:p=>p.name}[sort];
+  const k={score:p=>-pScore(p).s,ca:p=>-(p.ca||0),growth:p=>-(p.fin&&p.fin.g!=null?p.fin.g:p.growth!=null?p.growth:-9),eff:p=>-(EFF_RANK[p.effCode]||0),name:p=>p.name}[sort];
   return list.sort((a,b)=>{const x=k(a),y=k(b);return typeof x==="string"?x.localeCompare(y):x-y;});
 }
 function pRender(){
@@ -1006,8 +1061,8 @@ $("pAdd").onclick=()=>{
 };
 $("pExport").onclick=()=>{
   const cell=v=>{v=v==null?"":String(v);return /[";\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;};
-  const head=["entreprise","siren","ville","effectif","chiffre_affaires","annee_ca","resultat_net","evolution_ca","naf","nis2","offres_alternance","procedure_collective","score","contact","poste","email","source_contact","dirigeants"];
-  const rows=pShown().map(p=>{const c=pContact(p),sc=pScore(p);return [p.name,p.siren,p.city,p.effectif,p.ca,p.caYear,p.resultat,p.growth==null?"":Math.round(p.growth*100)+" %",p.naf,p.nis2?"oui":"non",
+  const head=["entreprise","siren","ville","effectif","chiffre_affaires","annee_ca","resultat_net","evolution_ca","croissance_annuelle","tendance","benefices","forme_juridique","opco","naf","nis2","offres_alternance","procedure_collective","score","contact","poste","email","source_contact","dirigeants"];
+  const rows=pShown().map(p=>{const c=pContact(p),sc=pScore(p);return [p.name,p.siren,p.city,p.effectif,p.ca,p.caYear,p.resultat,p.growth==null?"":Math.round(p.growth*100)+" %",p.fin&&p.fin.cagr!=null?pct(p.fin.cagr,1)+"/an sur "+p.fin.span+" ans":"",p.fin&&p.fin.label||"",p.fin&&p.fin.profitYears?p.fin.profitable+"/"+p.fin.profitYears:"",p.info?p.info.forme:"",p.info&&p.info.opco?"oui":"",p.naf,p.nis2?"oui":"non",
     p.offers?p.offers.map(o=>o.title).join(" | "):"",p.procedure&&p.procedure.nature?p.procedure.nature+" "+frD(p.procedure.date):"",sc.excluded?"à écarter":sc.s,c?c.name:"",c?c.position:"",c?c.email:"",c?c.source:"",(p.leaders||[]).map(l=>l.name+" ("+l.role+")").join(", ")].map(cell).join(";");});
   const blob=new Blob(["﻿"+head.join(";")+"\n"+rows.join("\n")],{type:"text/csv;charset=utf-8"});
   const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="prospects-rssi.csv";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
