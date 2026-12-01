@@ -115,6 +115,9 @@
   .pgrid label small{font-weight:500;color:var(--muted);}
   .pchk{width:16px;height:16px;flex:none;accent-color:var(--brand);margin:0;cursor:pointer;}
   .score{font-variant-numeric:tabular-nums;font-weight:700;}
+  .near{display:flex;gap:6px;} .near input{flex:1;min-width:0;} .near select{width:auto;flex:none;}
+  .minimap{display:block;width:100%;height:170px;border:1px solid var(--line);border-radius:8px;margin:8px 0 4px;background:var(--soft);}
+  .jobs{margin:8px 0;padding-top:8px;border-top:1px dashed var(--line);} .jobs .offer .badge,.jobs .offer [class^="b-"]{font-size:10px;}
   .blk.wide{grid-column:1/-1;} .finchart{display:block;max-width:100%;height:auto;margin:6px 0 4px;}
   .growbox{display:inline-flex;flex-wrap:wrap;gap:6px 10px;align-items:baseline;padding:6px 10px;border-radius:8px;border:1px solid var(--line-2);background:var(--panel);margin-bottom:4px;}
   .growbox.g-forte,.growbox.g-hausse{border-color:var(--ok-line);background:var(--ok-bg);color:var(--ok);} .growbox.g-baisse{border-color:var(--warn-line);background:var(--warn-bg);color:var(--warn);}
@@ -161,7 +164,9 @@
     <div class="seg" id="pMode"><button data-p="registre" class="on">Par secteur et chiffre d'affaires</button><button data-p="recrute">Entreprises qui recrutent en alternance</button></div>
     <div class="pgrid">
       <label>Secteur<select id="pSector"></select></label>
-      <label>Départements <small>vide = toute la France</small><input id="pDeps" placeholder="ex. 75, 92, 69"></label>
+      <label>Région<select id="pRegion"><option value="">Toute la France</option></select></label>
+      <label>Départements <small>vide = tous</small><input id="pDeps" placeholder="ex. 75, 92, 69"></label>
+      <label>Autour de la ville <small>facultatif</small><span class="near"><input id="pCity" list="pCities" placeholder="ex. Lyon, Lille 59000" autocomplete="off"><select id="pRadius" aria-label="Rayon"><option value="5">5 km</option><option value="10">10 km</option><option value="20" selected>20 km</option><option value="30">30 km</option><option value="50">50 km</option></select></span><datalist id="pCities"></datalist></label>
       <label>Taille minimum<select id="pSize"><option value="">Toutes tailles</option><option value="20">20 salariés et plus</option><option value="50">50 salariés et plus</option><option value="250" selected>250 salariés et plus</option><option value="1000">1 000 salariés et plus</option></select></label>
       <label>Chiffre d'affaires minimum<select id="pCa"><option value="0">Peu importe</option><option value="2000000">2 M€</option><option value="10000000" selected>10 M€</option><option value="50000000">50 M€</option><option value="250000000">250 M€</option><option value="1000000000">1 Md€</option></select></label>
       <label>Mots-clés des offres d'alternance <small>séparés par des virgules</small><input id="pKw" value="cybersécurité, sécurité informatique, réseaux"></label>
@@ -174,6 +179,7 @@
       <label class="check"><input type="checkbox" id="pHide" checked> Masquer les sociétés à écarter</label>
       <select id="pSort" style="width:auto"><option value="score">Trier par score</option><option value="ca">Trier par chiffre d'affaires</option><option value="growth">Trier par croissance</option><option value="eff">Trier par effectif</option><option value="name">Trier par nom</option></select>
       <span style="flex:1"></span>
+      <button class="btn ghost" id="pJobsAll" title="Cherche les offres d'alternance de chaque société sélectionnée sur les sites d'emploi (2 recherches web par société)">Scanner les offres</button>
       <button class="btn ghost" id="pFind">Trouver les RSSI</button>
       <button class="btn ghost" id="pExport">Exporter</button>
       <button class="btn" id="pAdd">Ajouter au CRM</button>
@@ -858,6 +864,42 @@ function infoBlock(p){
     +(i.ess?kv("Économie sociale et solidaire :","oui"):"")+(i.mission?kv("Société à mission :","oui"):"")
     +kv("N° TVA :",i.tva);
 }
+// Offres d'alternance : France Travail + sites d'emploi (sans doublon de titre).
+function altCount(p){
+  const t=new Set();(p.offers||[]).forEach(o=>t.add(normT(o.title)));
+  ((p.jobs&&p.jobs.offers)||[]).filter(o=>o.kind==="alternance").forEach(o=>t.add(normT(o.title)));
+  return t.size;
+}
+const normT=s=>String(s||"").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/\b(h\/f|f\/h|m\/f|f\/m\/d|f\/m|h\/f\/x)\b|[^a-z0-9]+/g," ").trim();
+function locBlock(p){
+  const L=p.loc||{},nr=L.nearest,pt=nr&&nr.lat!=null?nr:L.lat!=null?L:null;
+  let h=kv("Siège :",L.address||p.address)+kv("Département :",L.dep?L.dep+(L.depName?" · "+L.depName:""):"")+kv("Région :",L.region);
+  if(L.zone)h+=kv("Dans la zone ("+L.zone.label+") :",L.zone.count?L.zone.count+" établissement"+(L.zone.count>1?"s":"")+(L.zone.cities.length?" à "+L.zone.cities.join(", "):"")+(L.zone.hqIn?" (dont le siège)":""):"");
+  if(nr)h+=kv("Établissement le plus proche :",(nr.address||nr.city)+" — "+String(nr.km).replace(".",",")+" km de "+nr.from+(nr.hq?" (siège)":""))+(L.localSites>1?kv("Établissements dans la zone :",String(L.localSites)):"");
+  if(pt){
+    const d=.012,bb=[pt.lon-d*1.6,pt.lat-d,pt.lon+d*1.6,pt.lat+d].map(x=>x.toFixed(5)).join(",");
+    h+=`<iframe class="minimap" loading="lazy" title="Carte" src="https://www.openstreetmap.org/export/embed.html?bbox=${bb}&layer=mapnik&marker=${pt.lat},${pt.lon}"></iframe>
+      <div class="links">${lk("https://www.google.com/maps/search/?api=1&query="+pt.lat+","+pt.lon,"Google Maps")}${lk("https://www.openstreetmap.org/?mlat="+pt.lat+"&mlon="+pt.lon+"#map=15/"+pt.lat+"/"+pt.lon,"OpenStreetMap")}</div>`;
+  }else h+='<span class="k">Coordonnées non publiées.</span>';
+  return h;
+}
+function jobsBlock(p){
+  const j=p.jobs;
+  if(p.jobsBusy)return '<div class="jobs"><span class="spin"></span> Scan des sites d\'emploi en cours…</div>';
+  if(!j)return `<div class="jobs"><button class="btn small" data-act="jobs">Scanner les offres sur les sites d'emploi</button> <span class="k">LinkedIn, Indeed, Welcome to the Jungle, Hellowork, La Bonne Alternance, Apec, JobTeaser…</span></div>`;
+  if(j.error&&!(j.offers||[]).length)return `<div class="jobs"><span style="color:var(--bad)">${esc(cap(j.error))}</span></div>`;
+  const KIND={alternance:"b-ok",stage:"b-wait",emploi:"b-wait"};
+  let h=`<div class="jobs"><span class="k">Sites d'emploi (${esc(j.provider||"recherche web")}) : ${j.alternance} offre${j.alternance>1?"s":""} d'alternance, ${(j.offers||[]).length} au total</span>`;
+  h+=(j.offers||[]).map(o=>`<span class="offer"><a href="${esc(o.url)}" target="_blank" rel="noopener noreferrer">${esc(o.title)}</a> ${B(KIND[o.kind]||"b-wait",esc(o.kind))}<br><span class="k">${esc([o.site,o.place].filter(Boolean).join(" · "))}</span></span>`).join("");
+  if((j.pages||[]).length)h+=`<span class="k">Pages carrière de la société :</span><div class="links">${j.pages.map(x=>lk(x.url,x.site)).join("")}</div>`;
+  return h+`<div class="links"><button class="btn ghost small" data-act="jobs">Relancer le scan</button></div></div>`;
+}
+async function pJobs(p,quiet){
+  p.jobsBusy=true;pPaint(p);
+  try{p.jobs=await pPost("/api/prospects/jobs",{name:p.name,sigle:p.sigle,keywords:$("pKw").value});}
+  catch(e){if(!quiet)toast(p.name+" : "+e.message,"bad");p.jobs={error:e.message,offers:[],pages:[],alternance:0};}
+  p.jobsBusy=false;pPaint(p);
+}
 const fmtEur=v=>v==null?"CA non publié":v>=1e9?(v/1e9).toFixed(1).replace(".",",")+" Md€":v>=1e6?Math.round(v/1e6)+" M€":Math.round(v/1e3)+" k€";
 const frD=d=>d?String(d).slice(0,10).split("-").reverse().join("/"):"";
 const pBy=s=>PROS.find(p=>p.siren===s);
@@ -882,7 +924,9 @@ function pScore(p){
   if(p.procedure&&(p.procedure.recent||p.procedure.liquidation))return {s:0,excluded:true,parts:[[0,"Procédure collective récente : "+p.procedure.nature+" ("+frD(p.procedure.date)+")"]]};
   const ca=p.ca;add(ca>=1e9?25:ca>=25e7?20:ca>=5e7?15:ca>=1e7?10:ca>=2e6?5:0,"Chiffre d'affaires "+fmtEur(ca)+(p.caYear?" ("+p.caYear+")":""));
   const r=EFF_RANK[p.effCode]||0;add(r>=12?15:r>=10?12:r>=8?9:r>=6?5:r>=5?2:0,"Effectif : "+p.effectif);
-  if(p.offers&&p.offers.length)add(p.offers.length>=3?25:20,p.offers.length+" offre"+(p.offers.length>1?"s":"")+" d'alternance publiée"+(p.offers.length>1?"s":""));
+  const nAlt=altCount(p);
+  if(nAlt)add(nAlt>=3?25:20,nAlt+" offre"+(nAlt>1?"s":"")+" d'alternance publiée"+(nAlt>1?"s":"")+(p.jobs&&p.jobs.alternance?" (sites d'emploi"+(p.offers&&p.offers.length?" + France Travail":"")+")":""));
+  else if(p.jobs&&p.jobs.offers&&p.jobs.offers.length)add(8,p.jobs.offers.length+" offre"+(p.jobs.offers.length>1?"s":"")+" (stage ou emploi) en ligne : la société recrute");
   if(p.nis2)add(10,"Secteur concerné par la directive NIS2 (obligations de cybersécurité)");
   const gr=p.fin&&p.fin.g!=null?p.fin:null;
   if(gr)add({forte:10,hausse:6,stable:2}[gr.level]||0,gr.label+" ("+pct(gr.g,1)+(gr.cagr!=null?" par an sur "+gr.span+" ans":" sur un an")+")");
@@ -897,7 +941,9 @@ const pState=p=>{const sc=pScore(p);return sc.excluded?"bad":sc.s>=60?"ok":sc.s>
 function pTags(p){
   const sc=pScore(p),t=[];
   t.push(B(sc.excluded?"b-bad":sc.s>=60?"b-ok":sc.s>=35?"b-warn":"b-wait",sc.excluded?"À écarter":'Score <span class="score">'+sc.s+"</span>"));
-  if(p.offers&&p.offers.length)t.push(B("b-ok","Recrute en alternance ("+p.offers.length+")"));
+  if(p.jobsBusy)t.push('<span class="spin"></span>');
+  else if(altCount(p))t.push(B("b-ok","Recrute en alternance ("+altCount(p)+")"));
+  else if(p.jobs)t.push(B(p.jobs.offers&&p.jobs.offers.length?"b-warn":"b-wait",p.jobs.offers&&p.jobs.offers.length?"Recrute (hors alternance)":"Aucune offre trouvée"));
   if(p.fin&&p.fin.g!=null)t.push(B(GROW[p.fin.level][0],GROW[p.fin.level][1]+" "+esc(p.fin.label)+" "+pct(p.fin.g)+(p.fin.cagr!=null?"/an":"")));
   if(p.nis2)t.push(B("b-wait","NIS2"));
   if(p.procedure&&p.procedure.recent&&!sc.excluded)t.push(B("b-warn","Procédure collective"));
@@ -916,10 +962,12 @@ function pMore(p){
     }<div class="links">${lk("https://www.pappers.fr/entreprise/"+p.siren,"Pappers")}${lk("https://annuaire-entreprises.data.gouv.fr/entreprise/"+p.siren,"Annuaire officiel")}</div></div></div>`);
   b.push(`<div class="blk wide"><h4>Chiffres clés et croissance</h4><div>${finBlock(p)}</div></div>`);
   b.push(`<div class="blk"><h4>Informations clés</h4><div>${infoBlock(p)}</div></div>`);
+  b.push(`<div class="blk"><h4>Localisation</h4><div>${locBlock(p)}</div></div>`);
   const jl=p.jobLinks||{};
   b.push(`<div class="blk"><h4>Recrutement en alternance</h4><div>${p.offers&&p.offers.length?p.offers.map(o=>`<span class="offer"><a href="${esc(o.url)}" target="_blank" rel="noopener noreferrer">${esc(o.title)}</a><br><span class="k">${esc([o.contrat,o.place,frD(o.date)].filter(Boolean).join(" · "))}</span></span>`).join("")
-    :p.offers?'<span class="k">Aucune offre trouvée pour tes mots-clés parmi les offres France Travail.</span>':'<span class="k">Signal automatique désactivé (clé France Travail absente).</span>'}
-    <span class="k">Vérifier ailleurs :</span><div class="links">${lk(jl.francetravail||"#","France Travail")}${lk(jl.indeed||"#","Indeed")}${lk(jl.wttj||"#","Welcome to the Jungle")}${lk(jl.linkedin||"#","LinkedIn Jobs")}</div></div></div>`);
+    :p.offers?'<span class="k">Aucune offre trouvée pour tes mots-clés parmi les offres France Travail.</span>':'<span class="k">France Travail : clé absente.</span>'}
+    ${jobsBlock(p)}
+    <span class="k">Rechercher soi-même :</span><div class="links">${lk(jl.francetravail||"#","France Travail")}${lk(jl.indeed||"#","Indeed")}${lk(jl.wttj||"#","Welcome to the Jungle")}${lk(jl.linkedin||"#","LinkedIn Jobs")}</div></div></div>`);
   const r=p.rssi,m=p.manual||{};
   let ct="";
   if(p.rssiBusy)ct='<span class="spin"></span> Recherche en cours…';
@@ -938,7 +986,10 @@ function pMore(p){
   return b.join("");
 }
 function pItem(p){
-  const sub=[p.city,p.effectif,fmtEur(p.ca)+(p.caYear?" ("+p.caYear+")":"")].filter(Boolean).map(esc).join("  ·  ");
+  const L=p.loc||{},nr=L.nearest;
+  const z=L.zone&&!L.zone.hqIn&&L.zone.cities.length?" · présente à "+L.zone.cities.slice(0,2).join(", ")+(L.zone.count>2?"…":""):"";
+  const where=nr?"📍 "+(nr.city||p.city)+" à "+String(nr.km).replace(".",",")+" km de "+nr.from:(p.city?"📍 Siège : "+p.city+(L.dep?" ("+L.dep+")":"")+z:"");
+  const sub=[where,p.effectif,fmtEur(p.ca)+(p.caYear?" ("+p.caYear+")":"")].filter(Boolean).map(esc).join("  ·  ");
   return `<div class="item s-${pState(p)} ${POPEN.has(p.siren)?"open":""}" data-s="${p.siren}">
     <div class="item-main">
       <input type="checkbox" class="pchk" data-act="sel" ${PSEL.has(p.siren)?"checked":""} aria-label="Sélectionner">
@@ -961,6 +1012,7 @@ function pRender(){
   $("pCount").classList.toggle("hidden",!PROS.length);
   $("pCount").textContent=PROS.length+" société"+(PROS.length>1?"s":"")+(excl?" · "+excl+" à écarter":"");
   $("pFind").textContent="Trouver les RSSI"+(nSel?" ("+nSel+")":"");$("pFind").disabled=!nSel||PBUSY;
+  $("pJobsAll").textContent="Scanner les offres"+(nSel?" ("+nSel+")":"");$("pJobsAll").disabled=!nSel||JBUSY;
   $("pAdd").textContent="Ajouter au CRM"+(nSel?" ("+nSel+")":"");$("pAdd").disabled=!nSel;
   $("pAll").checked=shown.length>0&&shown.every(p=>PSEL.has(p.siren));
   $("pMoreRow").classList.toggle("hidden",PMODE!=="registre"||PPAGE>=PPAGES||!PROS.length);
@@ -969,21 +1021,22 @@ function pPaint(p){const el=$("pList").querySelector('.item[data-s="'+p.siren+'"
 function pKeys(){
   const w=[];
   if(CONFIG.ftReady===false)w.push("<b>Signal « recrute en alternance » désactivé.</b> Crée une application gratuite sur francetravail.io (API Offres d'emploi v2), puis mets <code>FT_CLIENT_ID</code> et <code>FT_CLIENT_SECRET</code> dans <code>.env</code>.");
-  if(CONFIG.webReady===false)w.push("<b>Recherche automatique des noms de RSSI désactivée.</b> Ajoute une clé <code>TAVILY_API_KEY</code> (app.tavily.com : 1 000 recherches gratuites par mois, sans carte bancaire), ou <code>SERPER_API_KEY</code> / <code>BRAVE_API_KEY</code>. L'outil trouve alors le nom du RSSI dans les profils LinkedIn publics, puis construit son email.");
+  if(CONFIG.webReady===false)w.push("<b>Recherche automatique des noms de RSSI désactivée.</b> Ajoute une clé <code>TAVILY_API_KEY</code> (app.tavily.com : 1 000 recherches gratuites par mois, sans carte bancaire), ou <code>SERPER_API_KEY</code> / <code>BRAVE_API_KEY</code>. L'outil trouve alors le nom du RSSI dans les profils LinkedIn publics, construit son email, et scanne les offres d'alternance sur les sites d'emploi.");
   if(CONFIG.hunterReady===false)w.push("<b>Recherche automatique des RSSI désactivée.</b> Ajoute une clé gratuite <code>HUNTER_API_KEY</code> (hunter.io, 25 sociétés par mois). Sans clé : trouve le nom du RSSI sur LinkedIn, saisis-le, l'outil génère son email.");
   $("pKeys").innerHTML=w.join("<br>");$("pKeys").classList.toggle("hidden",!w.length);
   $("pMode").querySelector('[data-p="recrute"]').title=CONFIG.ftReady===false?"Nécessite les clés France Travail":"";
 }
 async function pInit(){
   try{const r=await fetch("/api/prospects/sectors");if(r.ok){const sec=await r.json();$("pSector").innerHTML=Object.entries(sec).map(([k,v])=>`<option value="${k}">${esc(v)}</option>`).join("");$("pSector").value="numerique";}}catch{}
-  try{const f=JSON.parse(localStorage.getItem("crm_pfiltres")||"{}");["pSector","pDeps","pSize","pCa","pKw","pQ"].forEach(id=>{if(f[id]!=null)$(id).value=f[id];});}catch{}
+  try{const r=await fetch("/api/prospects/regions");if(r.ok){const rg=await r.json();$("pRegion").innerHTML='<option value="">Toute la France</option>'+Object.entries(rg).sort((a,b)=>a[1].localeCompare(b[1])).map(([k,v])=>`<option value="${k}">${esc(v)}</option>`).join("");}}catch{}
+  try{const f=JSON.parse(localStorage.getItem("crm_pfiltres")||"{}");["pSector","pRegion","pDeps","pCity","pRadius","pSize","pCa","pKw","pQ"].forEach(id=>{if(f[id]!=null)$(id).value=f[id];});}catch{}
 }
 async function pSearch(more){
   if(OFFLINE){toast("La prospection ne marche pas dans cet aperçu : ouvre http://localhost:3000","bad");return;}
   if(PBUSY)return;
   if(PMODE==="recrute"&&CONFIG.ftReady===false){toast("Ce mode a besoin des clés France Travail (voir l'encadré).","bad");return;}
-  const body={sector:$("pSector").value,deps:$("pDeps").value,size:$("pSize").value,caMin:+$("pCa").value,keywords:$("pKw").value,q:$("pQ").value.trim(),page:more?PPAGE+1:1};
-  try{localStorage.setItem("crm_pfiltres",JSON.stringify(Object.fromEntries(["pSector","pDeps","pSize","pCa","pKw","pQ"].map(id=>[id,$(id).value]))));}catch{}
+  const body={sector:$("pSector").value,region:$("pRegion").value,city:$("pCity").value.trim(),radius:+$("pRadius").value,deps:$("pDeps").value,size:$("pSize").value,caMin:+$("pCa").value,keywords:$("pKw").value,q:$("pQ").value.trim(),page:more?PPAGE+1:1};
+  try{localStorage.setItem("crm_pfiltres",JSON.stringify(Object.fromEntries(["pSector","pRegion","pDeps","pCity","pRadius","pSize","pCa","pKw","pQ"].map(id=>[id,$(id).value]))));}catch{}
   PBUSY=true;$("pSearch").disabled=true;$("pMore").disabled=true;$("pStatus").innerHTML='<span class="spin"></span> Recherche en cours…';
   try{
     const j=await pPost(PMODE==="recrute"?"/api/prospects/recruiting":"/api/prospects/search",body);
@@ -994,7 +1047,7 @@ async function pSearch(more){
     const n=PROS.length,rec=PROS.filter(p=>p.offers&&p.offers.length).length;
     $("pStatus").textContent=PMODE==="recrute"
       ?j.offersSeen+" offres analysées, "+(j.employers||0)+" employeurs nommés"+(j.anonymous?" ("+j.anonymous+" offres anonymes ignorées)":"")+" → "+n+" société"+(n>1?"s":"")+" retenue"+(n>1?"s":"")+" après tes filtres."
-      :j.total.toLocaleString("fr-FR")+" société"+(j.total>1?"s":"")+" correspondent · "+n+" affichée"+(n>1?"s":"")+(j.offersSeen!=null?" · "+rec+" recrute"+(rec>1?"nt":"")+" en alternance ("+j.offersSeen+" offres analysées)":"")+(j.ftError?" · France Travail : "+j.ftError:"");
+      :(j.near?n+" société"+(n>1?"s":"")+" avec un établissement à moins de "+j.near.radius+" km de "+j.near.name+" (les plus grandes d'abord)":j.total.toLocaleString("fr-FR")+" société"+(j.total>1?"s":"")+" correspondent · "+n+" affichée"+(n>1?"s":""))+(j.offersSeen!=null?" · "+rec+" recrute"+(rec>1?"nt":"")+" en alternance ("+j.offersSeen+" offres analysées)":"")+(j.ftError?" · France Travail : "+j.ftError:"");
   }catch(e){$("pStatus").textContent="";toast("Recherche impossible : "+e.message,"bad");}
   PBUSY=false;$("pSearch").disabled=false;$("pMore").disabled=false;pRender();
 }
@@ -1016,7 +1069,8 @@ async function pFindOne(p,extra){
 }
 $("pMode").onclick=e=>{const b=e.target.closest("[data-p]");if(!b||PBUSY)return;PMODE=b.dataset.p;[...$("pMode").children].forEach(x=>x.classList.toggle("on",x===b));$("pQBox").classList.toggle("hidden",PMODE==="recrute");$("pMoreRow").classList.add("hidden");};
 $("pSearch").onclick=()=>pSearch(false);$("pMore").onclick=()=>pSearch(true);
-["pDeps","pQ","pKw"].forEach(id=>$(id).addEventListener("keydown",e=>{if(e.key==="Enter")pSearch(false);}));
+let CITY_T;$("pCity").addEventListener("input",()=>{clearTimeout(CITY_T);const q=$("pCity").value.trim();if(q.length<2||/\(\d/.test(q))return;CITY_T=setTimeout(async()=>{try{const r=await fetch("/api/prospects/cities?q="+encodeURIComponent(q));const l=r.ok?await r.json():[];$("pCities").innerHTML=l.map(c=>`<option value="${esc(c.name+" ("+c.cp+")")}">`).join("");}catch{}},250);});
+["pDeps","pQ","pKw","pCity"].forEach(id=>$(id).addEventListener("keydown",e=>{if(e.key==="Enter")pSearch(false);}));
 $("pHide").onchange=pRender;$("pSort").onchange=pRender;
 $("pAll").onchange=()=>{pShown().forEach(p=>$("pAll").checked?PSEL.add(p.siren):PSEL.delete(p.siren));pRender();};
 $("pList").onclick=e=>{
@@ -1024,6 +1078,7 @@ $("pList").onclick=e=>{
   const p=pBy(it.dataset.s),a=e.target.closest("[data-act]"),act=a&&a.dataset.act;
   if(act==="sel"){a.checked?PSEL.add(p.siren):PSEL.delete(p.siren);pRender();return;}
   if(act==="rssi"){pFindOne(p);return;}
+  if(act==="jobs"){POPEN.add(p.siren);pJobs(p);return;}
   if(act==="pick"){p.pick=a.dataset.k==="manual"?"manual":+a.dataset.k;pPaint(p);return;}
   if(act==="gen"){
     const v=f=>(it.querySelector('[data-f="'+f+'"]')||{value:""}).value.trim();
@@ -1034,6 +1089,16 @@ $("pList").onclick=e=>{
   if(e.target.closest("a,input,label,button:not(.chev)"))return;
   if(window.getSelection&&String(window.getSelection()))return;
   POPEN.has(p.siren)?POPEN.delete(p.siren):POPEN.add(p.siren);pPaint(p);
+};
+var JBUSY=false;
+$("pJobsAll").onclick=async()=>{
+  const list=[...PSEL].map(pBy).filter(p=>p&&!p.jobs);
+  if(!list.length){toast("Les sociétés sélectionnées ont déjà été scannées.");return;}
+  if(CONFIG.webReady===false){toast("Scan impossible : ajoute d'abord TAVILY_API_KEY (voir l'encadré).","bad");return;}
+  if(list.length>10&&!confirm("Scanner "+list.length+" sociétés ? Cela utilise environ "+list.length*2+" recherches web de ton quota."))return;
+  JBUSY=true;pRender();let i=0,found=0;
+  await Promise.all(Array.from({length:Math.min(3,list.length)},async()=>{while(i<list.length){const p=list[i++];await pJobs(p,true);if(altCount(p))found++;$("pStatus").textContent="Scan des offres : "+Math.min(i,list.length)+" / "+list.length+" · "+found+" recrute"+(found>1?"nt":"")+" en alternance";}}));
+  JBUSY=false;pRender();toast(found+" société"+(found>1?"s":"")+" sur "+list.length+" publient des offres d'alternance.",found?"ok":"");
 };
 $("pFind").onclick=async()=>{
   const list=[...PSEL].map(pBy).filter(p=>p&&!p.rssi);
@@ -1061,8 +1126,8 @@ $("pAdd").onclick=()=>{
 };
 $("pExport").onclick=()=>{
   const cell=v=>{v=v==null?"":String(v);return /[";\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;};
-  const head=["entreprise","siren","ville","effectif","chiffre_affaires","annee_ca","resultat_net","evolution_ca","croissance_annuelle","tendance","benefices","forme_juridique","opco","naf","nis2","offres_alternance","procedure_collective","score","contact","poste","email","source_contact","dirigeants"];
-  const rows=pShown().map(p=>{const c=pContact(p),sc=pScore(p);return [p.name,p.siren,p.city,p.effectif,p.ca,p.caYear,p.resultat,p.growth==null?"":Math.round(p.growth*100)+" %",p.fin&&p.fin.cagr!=null?pct(p.fin.cagr,1)+"/an sur "+p.fin.span+" ans":"",p.fin&&p.fin.label||"",p.fin&&p.fin.profitYears?p.fin.profitable+"/"+p.fin.profitYears:"",p.info?p.info.forme:"",p.info&&p.info.opco?"oui":"",p.naf,p.nis2?"oui":"non",
+  const head=["entreprise","siren","ville","effectif","chiffre_affaires","annee_ca","resultat_net","departement","region","distance_km","offres_sites_emploi","evolution_ca","croissance_annuelle","tendance","benefices","forme_juridique","opco","naf","nis2","offres_alternance","procedure_collective","score","contact","poste","email","source_contact","dirigeants"];
+  const rows=pShown().map(p=>{const c=pContact(p),sc=pScore(p);return [p.name,p.siren,p.city,p.effectif,p.ca,p.caYear,p.resultat,(p.loc&&p.loc.dep)||"",(p.loc&&p.loc.region)||"",p.loc&&p.loc.nearest?p.loc.nearest.km:"",p.jobs?(p.jobs.offers||[]).map(o=>o.kind+" : "+o.title+" ("+o.site+") "+o.url).join(" | "):"",p.growth==null?"":Math.round(p.growth*100)+" %",p.fin&&p.fin.cagr!=null?pct(p.fin.cagr,1)+"/an sur "+p.fin.span+" ans":"",p.fin&&p.fin.label||"",p.fin&&p.fin.profitYears?p.fin.profitable+"/"+p.fin.profitYears:"",p.info?p.info.forme:"",p.info&&p.info.opco?"oui":"",p.naf,p.nis2?"oui":"non",
     p.offers?p.offers.map(o=>o.title).join(" | "):"",p.procedure&&p.procedure.nature?p.procedure.nature+" "+frD(p.procedure.date):"",sc.excluded?"à écarter":sc.s,c?c.name:"",c?c.position:"",c?c.email:"",c?c.source:"",(p.leaders||[]).map(l=>l.name+" ("+l.role+")").join(", ")].map(cell).join(";");});
   const blob=new Blob(["﻿"+head.join(";")+"\n"+rows.join("\n")],{type:"text/csv;charset=utf-8"});
   const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="prospects-rssi.csv";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);

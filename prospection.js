@@ -16,6 +16,11 @@ const RE_API = 'https://recherche-entreprises.api.gouv.fr/search';
 const BODACC = 'https://bodacc-datadila.opendatasoft.com/api/explore/v2.1/catalog/datasets/annonces-commerciales/records';
 const RATIOS = 'https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/ratios_inpi_bce/records';
 
+const REGIONS = { 11: 'Île-de-France', 84: 'Auvergne-Rhône-Alpes', 93: "Provence-Alpes-Côte d'Azur", 76: 'Occitanie', 75: 'Nouvelle-Aquitaine', 32: 'Hauts-de-France',
+  44: 'Grand Est', 52: 'Pays de la Loire', 53: 'Bretagne', 28: 'Normandie', 24: 'Centre-Val de Loire', 27: 'Bourgogne-Franche-Comté', 94: 'Corse',
+  '01': 'Guadeloupe', '02': 'Martinique', '03': 'Guyane', '04': 'La Réunion', '06': 'Mayotte' };
+const DEPTS = Object.fromEntries(('01 Ain|02 Aisne|03 Allier|04 Alpes-de-Haute-Provence|05 Hautes-Alpes|06 Alpes-Maritimes|07 Ardèche|08 Ardennes|09 Ariège|10 Aube|11 Aude|12 Aveyron|13 Bouches-du-Rhône|14 Calvados|15 Cantal|16 Charente|17 Charente-Maritime|18 Cher|19 Corrèze|2A Corse-du-Sud|2B Haute-Corse|21 Côte-d\'Or|22 Côtes-d\'Armor|23 Creuse|24 Dordogne|25 Doubs|26 Drôme|27 Eure|28 Eure-et-Loir|29 Finistère|30 Gard|31 Haute-Garonne|32 Gers|33 Gironde|34 Hérault|35 Ille-et-Vilaine|36 Indre|37 Indre-et-Loire|38 Isère|39 Jura|40 Landes|41 Loir-et-Cher|42 Loire|43 Haute-Loire|44 Loire-Atlantique|45 Loiret|46 Lot|47 Lot-et-Garonne|48 Lozère|49 Maine-et-Loire|50 Manche|51 Marne|52 Haute-Marne|53 Mayenne|54 Meurthe-et-Moselle|55 Meuse|56 Morbihan|57 Moselle|58 Nièvre|59 Nord|60 Oise|61 Orne|62 Pas-de-Calais|63 Puy-de-Dôme|64 Pyrénées-Atlantiques|65 Hautes-Pyrénées|66 Pyrénées-Orientales|67 Bas-Rhin|68 Haut-Rhin|69 Rhône|70 Haute-Saône|71 Saône-et-Loire|72 Sarthe|73 Savoie|74 Haute-Savoie|75 Paris|76 Seine-Maritime|77 Seine-et-Marne|78 Yvelines|79 Deux-Sèvres|80 Somme|81 Tarn|82 Tarn-et-Garonne|83 Var|84 Vaucluse|85 Vendée|86 Vienne|87 Haute-Vienne|88 Vosges|89 Yonne|90 Territoire de Belfort|91 Essonne|92 Hauts-de-Seine|93 Seine-Saint-Denis|94 Val-de-Marne|95 Val-d\'Oise|971 Guadeloupe|972 Martinique|973 Guyane|974 La Réunion|976 Mayotte').split('|').map(s => [s.slice(0, s.indexOf(' ')), s.slice(s.indexOf(' ') + 1)]));
+
 // Forme juridique à partir du code INSEE (catégorie juridique).
 const legalForm = code => {
   const c = String(code || '');
@@ -91,10 +96,10 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
   };
 
   /* ----- Annuaire : recherche filtrée ----- */
-  async function registry(params) {
+  async function registry(params, path = '') {
     for (let attempt = 0; attempt < 4; attempt++) {
       await apiSlot();
-      const r = await fetchJson(RE_API + '?' + new URLSearchParams(params), {}, 12000);
+      const r = await fetchJson((path ? RE_API.replace(/\/search$/, path) : RE_API) + '?' + new URLSearchParams(params), {}, 12000);
       if (r.status === 429) { await new Promise(res => setTimeout(res, 1000)); continue; }
       if (!r.ok) throw new Error('annuaire indisponible (erreur ' + r.status + ')');
       return r.json;
@@ -102,7 +107,25 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
     throw new Error('annuaire saturé, réessaie dans un instant');
   }
 
-  function company(c) {
+  /* ----- Localisation : communes (geo.api.gouv.fr, sans clé) ----- */
+  const communes = q => cached('geo:' + norm(q), async () => {
+    const r = await fetchJson('https://geo.api.gouv.fr/communes?' + new URLSearchParams({ nom: String(q).slice(0, 60), fields: 'nom,centre,codeDepartement,codesPostaux,population', boost: 'population', limit: '8' }), {}, 8000);
+    if (!r.ok) throw new Error('géolocalisation indisponible');
+    return (r.json || []).filter(x => x.centre?.coordinates).map(x => ({ name: x.nom, dep: x.codeDepartement, cp: (x.codesPostaux || [])[0] || '', lon: x.centre.coordinates[0], lat: x.centre.coordinates[1], pop: x.population || 0 }));
+  }, v => v.length > 0); // une réponse vide n'est pas gardée en cache
+  async function geocode(q) {
+    const s = String(q || '').trim(), cp = s.match(/\b\d{5}\b/)?.[0], nm = s.replace(/\(.*?\)|\b\d{5}\b/g, '').trim();
+    const list = await communes(nm || s).catch(() => []);
+    return list.find(x => cp && x.cp === cp) || list.find(x => norm(x.name) === norm(nm)) || list[0] || null;
+  }
+  app.get('/api/prospects/cities', safe(async (req, res) => {
+    const q = String(req.query.q || '').trim();
+    res.json(q.length < 2 ? [] : (await communes(q).catch(() => [])).map(x => ({ name: x.name, dep: x.dep, cp: x.cp })));
+  }));
+  app.get('/api/prospects/regions', (req, res) => res.json(REGIONS));
+  const km = (a, b) => { const R = 6371, rad = Math.PI / 180, dLa = (b.lat - a.lat) * rad, dLo = (b.lon - a.lon) * rad; const h = Math.sin(dLa / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLo / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); };
+
+  function company(c, near) {
     const fin = c.finances || {}, years = Object.keys(fin).sort();
     const last = years[years.length - 1], prev = years[years.length - 2];
     const ca = last ? fin[last]?.ca ?? null : null, prevCa = prev ? fin[prev]?.ca ?? null : null;
@@ -116,8 +139,21 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
       idcc: (cp.liste_idcc || []).filter(x => x && x !== '9999').slice(0, 4), tva: (c.tva || [])[0] || '',
       etabsTotal: c.nombre_etablissements || 0, region: c.siege?.region || '', dep: c.siege?.departement || '',
     };
+    // Siège et, pour une recherche autour d'une ville, l'établissement le plus proche.
+    const pt = (lat, lon) => (isFinite(+lat) && isFinite(+lon) && lat != null && lon != null && lat !== '' ? { lat: +lat, lon: +lon } : null);
+    const hq = pt(c.siege?.latitude, c.siege?.longitude);
+    const loc = {
+      lat: hq?.lat ?? null, lon: hq?.lon ?? null, dep: c.siege?.departement || '', depName: DEPTS[c.siege?.departement] || '', region: REGIONS[c.siege?.region] || '',
+      address: hidden(c.siege?.adresse) ? '' : c.siege?.adresse || '',
+    };
+    if (near) {
+      const sites = [{ ...c.siege, hq: true }, ...(c.matching_etablissements || [])].map(e => ({ e, p: pt(e.latitude, e.longitude) })).filter(x => x.p).map(x => ({ ...x, d: km(near, x.p) })).sort((a, b) => a.d - b.d);
+      const n = sites[0];
+      if (n) loc.nearest = { city: titleCase(n.e.libelle_commune || ''), address: hidden(n.e.adresse) ? '' : n.e.adresse || '', km: Math.round(n.d * 10) / 10, lat: n.p.lat, lon: n.p.lon, hq: !!n.e.hq || n.e.est_siege === true, from: near.name };
+      loc.localSites = (c.matching_etablissements || []).length;
+    }
     return {
-      info,
+      info, loc,
       siren: c.siren, name: c.nom_complet || c.nom_raison_sociale || '', sigle: c.sigle || '',
       naf, nis2: isNis2(naf), effCode: c.tranche_effectif_salarie || '', effectif: EFFECTIF[c.tranche_effectif_salarie] || 'effectif non publié',
       categorie: c.categorie_entreprise || '', ca, caYear: last || '', resultat: last ? fin[last]?.resultat_net ?? null : null,
@@ -252,19 +288,48 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
     if (sector.naf) params.activite_principale = sector.naf;
     if (sector.section) params.section_activite_principale = sector.section;
     if (deps.length) params.departement = deps.join(',');
+    if (REGIONS[b.region]) params.region = b.region;
     if (SIZES[b.size]?.length) params.tranche_effectif_salarie = SIZES[b.size].join(',');
     if (+b.caMin > 0) params.ca_min = String(+b.caMin);
     if (!params.q) delete params.q;
-    if (!params.q && !params.activite_principale && !params.section_activite_principale && !params.departement && !params.tranche_effectif_salarie && !params.ca_min) {
+    // « Autour d'une ville » : sociétés ayant un établissement dans le rayon choisi.
+    let near = null;
+    if (String(b.city || '').trim()) {
+      near = await geocode(b.city);
+      if (!near) return res.status(400).json({ error: 'ville introuvable : « ' + String(b.city).slice(0, 60) + ' »' });
+      near.radius = Math.min(50, Math.max(1, +b.radius || 20));
+    }
+    if (!near && !params.q && !params.activite_principale && !params.section_activite_principale && !params.departement && !params.region && !params.tranche_effectif_salarie && !params.ca_min) {
       return res.status(400).json({ error: 'choisis au moins un critère (secteur, zone, taille, chiffre d\'affaires ou nom)' });
     }
-    const data = await registry(params);
+    let data;
+    if (near) {
+      // La recherche géographique de l'annuaire ne filtre ni la taille ni le CA : on les applique ensuite.
+      const np = { lat: String(near.lat), long: String(near.lon), radius: String(near.radius), per_page: '25', page: params.page };
+      for (const k of ['activite_principale', 'section_activite_principale']) if (params[k]) np[k] = params[k];
+      data = await registry(np, '/near_point');
+      const minRank = Math.min(...(SIZES[b.size] || ['00']).map(c => SIZE_RANK[c] ?? 0));
+      data.results = (data.results || []).filter(c => c.etat_administratif === 'A' && (!SIZES[b.size]?.length || (SIZE_RANK[c.tranche_effectif_salarie] ?? 0) >= minRank)
+        && (!(+b.caMin > 0) || Object.values(c.finances || {}).some(f => f?.ca >= +b.caMin))
+        && (!deps.length || deps.includes(c.siege?.departement) || (c.matching_etablissements || []).some(e => deps.includes(String(e.code_postal || '').slice(0, 2)))));
+    } else data = await registry(params);
     let offers = null, ftError = '';
     if (ftReady() && b.withJobs !== false) {
-      try { offers = await ftOffers(kwList(b.keywords).length ? kwList(b.keywords) : ['cybersécurité'], deps); } catch (e) { ftError = e.message; }
+      const ftDeps = deps.length ? deps : near?.dep ? [near.dep] : [];
+      try { offers = await ftOffers(kwList(b.keywords).length ? kwList(b.keywords) : ['cybersécurité'], ftDeps); } catch (e) { ftError = e.message; }
     }
-    const list = await finish((data.results || []).map(company), offers);
-    res.json({ results: list, total: data.total_results || 0, page: +params.page, pages: data.total_pages || 1, ftReady: ftReady(), ftError, offersSeen: offers ? offers.length : null });
+    const zone = !near && (params.region || deps.length) ? (params.region ? REGIONS[params.region] : 'départements ' + deps.join(', ')) : '';
+    const list = await finish((data.results || []).map(c => {
+      const x = company(c, near);
+      // Filtre région / départements : l'annuaire retient les sociétés qui y ont au moins un établissement (pas forcément le siège).
+      if (zone) {
+        const es = (c.matching_etablissements || []).filter(e => e.etat_administratif !== 'F');
+        x.loc.zone = { label: zone, count: es.length, cities: [...new Set(es.map(e => titleCase(e.libelle_commune || '')).filter(Boolean))].slice(0, 6), hqIn: es.some(e => e.est_siege) };
+      }
+      return x;
+    }), offers);
+    res.json({ results: list, total: data.total_results || 0, page: +params.page, pages: data.total_pages || 1, ftReady: ftReady(), ftError, offersSeen: offers ? offers.length : null,
+      near: near ? { name: near.name, radius: near.radius, filtered: list.length } : null });
   }));
 
   // Recherche par les offres d'alternance publiées (France Travail), puis contrôle de chaque société dans l'annuaire.
@@ -364,6 +429,84 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
     if (r.status === 403) return { error: 'SearXNG refuse le format JSON : active « json » dans les formats de ton instance' };
     return refused(r) || { provider: p.label, results: (r.json?.results || []).map(x => ({ title: x.title, url: x.url, description: x.content || '' })) };
   }
+
+  // Recherche web générique (une requête, limitée à une liste de sites) avec le service configuré.
+  async function searchRaw(query, domains, max = 20) {
+    const p = searchProvider();
+    if (!p) return { error: 'aucun service de recherche web configuré (TAVILY_API_KEY, SERPER_API_KEY, BRAVE_API_KEY ou SEARXNG_URL)' };
+    const norm1 = x => ({ title: x.title || '', url: x.url || x.link || '', description: x.content || x.snippet || x.description || '' });
+    const siteQ = query + ' (' + domains.map(d => 'site:' + d).join(' OR ') + ')';
+    let r;
+    if (p.id === 'tavily') {
+      r = await fetchJson('https://api.tavily.com/search', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + env('TAVILY_API_KEY') },
+        body: JSON.stringify({ api_key: env('TAVILY_API_KEY'), query, max_results: max, search_depth: 'basic', include_domains: domains }) }, 15000);
+      if (!r.ok) return { error: 'recherche Tavily indisponible (erreur ' + r.status + ')' };
+      return { provider: p.label, results: (r.json?.results || []).map(norm1) };
+    }
+    if (p.id === 'tvly') {
+      const out = await new Promise(res => execFile(tvlyBin(), ['search', query, '--include-domains', domains.join(','), '--max-results', String(max), '--json'],
+        { timeout: 30000, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, PATH: process.env.PATH + ':/usr/local/bin:/opt/homebrew/bin' } }, (err, stdout, stderr) => res({ err, stdout, stderr })));
+      if (out.err) return { error: 'recherche Tavily impossible (' + String(out.stderr || out.err.message).split('\n')[0].slice(0, 120) + ')' };
+      try { const j = JSON.parse(out.stdout); return { provider: p.label, results: (Array.isArray(j) ? j : [j]).flatMap(x => x?.results || []).map(norm1) }; } catch { return { error: 'réponse Tavily illisible' }; }
+    }
+    if (p.id === 'serper') {
+      r = await fetchJson('https://google.serper.dev/search', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-API-KEY': env('SERPER_API_KEY') }, body: JSON.stringify({ q: siteQ, gl: 'fr', hl: 'fr', num: max }) }, 12000);
+      return r.ok ? { provider: p.label, results: (r.json?.organic || []).map(norm1) } : { error: 'recherche Serper indisponible (erreur ' + r.status + ')' };
+    }
+    if (p.id === 'brave') {
+      r = await fetchJson('https://api.search.brave.com/res/v1/web/search?' + new URLSearchParams({ q: siteQ, count: String(Math.min(20, max)), country: 'fr', search_lang: 'fr' }), { headers: { 'X-Subscription-Token': braveKey(), Accept: 'application/json' } }, 12000);
+      return r.ok ? { provider: p.label, results: (r.json?.web?.results || []).map(norm1) } : { error: 'recherche Brave indisponible (erreur ' + r.status + ')' };
+    }
+    r = await fetchJson(env('SEARXNG_URL').replace(/\/+$/, '') + '/search?' + new URLSearchParams({ q: siteQ, format: 'json', language: 'fr' }), {}, 15000);
+    return r.ok ? { provider: p.label, results: (r.json?.results || []).map(norm1) } : { error: 'recherche SearXNG indisponible (erreur ' + r.status + ')' };
+  }
+
+  /* ----- Offres d'alternance sur les sites de recrutement (via le moteur de recherche configuré) -----
+     Seuls les titres et extraits renvoyés par le moteur sont lus : aucune page des sites d'emploi n'est ouverte. */
+  const JOB_SITES = [
+    ['linkedin.com', 'LinkedIn', /\/jobs\/view\//], ['labonnealternance.apprentissage.beta.gouv.fr', 'La Bonne Alternance', /\/emploi\//],
+    ['welcometothejungle.com', 'Welcome to the Jungle', /\/companies\/[^/]+\/jobs\/[^/?#]+/], ['hellowork.com', 'Hellowork', /\/emplois\/\d+/],
+    ['apec.fr', 'Apec', /detail-offre/], ['jobteaser.com', 'JobTeaser', /\/job-offers\/[^/?#]+/], ['francetravail.fr', 'France Travail', /\/detail\//],
+    ['meteojob.com', 'Meteojob', /\/jobs?\/\d+|\/emploi-.*\d{5,}/], ['cadremploi.fr', 'Cadremploi', /detail_offre|\/emploi\/.*\d{6,}/], ['letudiant.fr', "L'Étudiant", /\/jobs?\/|\/offre/],
+    ['monster.fr', 'Monster', /\/emploi\/.+|\/offre/], ['glassdoor.fr', 'Glassdoor', /job-listing|\/partner\//], ['jobijoba.com', 'Jobijoba', /\/annonce\//],
+    ['indeed.com', 'Indeed', /viewjob|\/rc\/clk|\/pagead\//], ['alternance.emploi.gouv.fr', '1 jeune 1 solution', /\/offre/],
+  ];
+  const siteOf = url => { try { const h = new URL(url).hostname.replace(/^www\./, ''); return JOB_SITES.find(([d]) => h === d || h.endsWith('.' + d)); } catch { return null; } };
+  const ALT = /\b(alternance|alternant|apprenti|apprentie|apprentissage|apprenticeship|contrat pro|professionnalisation|work[- ]study)\b/i;
+  function webJobs(name, sigle, keywords) {
+    const label = (String(sigle || '').length >= 3 ? sigle : String(name || '').replace(/\(.*?\)/g, ' ').replace(/\b(SA|SAS|SE|SARL|SASU|FRANCE)\b/g, '')).replace(/\s+/g, ' ').trim();
+    const kw = (keywords || []).slice(0, 2).join(' ');
+    return cached('jobs:' + label.toLowerCase() + ':' + kw.toLowerCase(), async () => {
+      const names = [label, name, sigle].map(norm).filter(n => n.length >= 3);
+      const domains = JOB_SITES.map(s => s[0]);
+      // Deux requêtes : une avec les mots-clés du métier, une plus large sur l'alternance dans la société.
+      const runs = await Promise.all([searchRaw(`${label} alternance ${kw}`.trim(), domains.filter(d => d !== 'indeed.com'), 20), searchRaw(`${label} alternance apprentissage`, domains, 20)]);
+      const err = runs.every(r => r.error) ? runs[0].error : '';
+      const offers = new Map(), pages = new Map();
+      for (const x of runs.flatMap(r => r.results || [])) {
+        const s = siteOf(x.url); if (!s) continue;
+        const text = x.title + ' ' + x.description, nt = norm(text);
+        if (!names.some(n => nt.includes(n))) continue; // la société doit être citée
+        const isOffer = s[2].test(x.url);
+        if (!isOffer) { if (!pages.has(s[1]) && /emploi|job|offre|recrut|alternance|carri/i.test(x.url + ' ' + x.title)) pages.set(s[1], { site: s[1], url: x.url, title: x.title.slice(0, 120) }); continue; }
+        if (/linkedin\.com\/(in|posts)\//.test(x.url)) continue; // profils et publications : pas des offres
+        const key = x.url.split('?')[0], tkey = s[1] + ':' + norm(x.title).replace(/\b(H F|F H|F M D|M F|H F X)\b/g, '').slice(0, 60);
+        if (offers.has(key) || [...offers.values()].some(o => o.tkey === tkey)) continue; // même offre vue deux fois
+        const kind = ALT.test(text) ? 'alternance' : /\bstage|internship|stagiaire\b/i.test(text) ? 'stage' : 'emploi';
+        const place = (x.title.match(/\bà ([A-ZÀ-Ý][\p{L}'’-]+(?:[ -][\p{L}'’-]+){0,3})\s*(?:\(\d{2,3}\))?\s*$/u) || [])[1] || (x.title.match(/\s—\s([A-ZÀ-Ý][\p{L}'’ -]+)$/u) || [])[1] || (x.title.match(/\s([A-ZÀ-Ý][\p{L}'’-]+(?: [\p{L}'’-]+)?) \(\d{2,3}\)/u) || [])[1] || (text.match(/\b(Paris|Lyon|Lille|Toulouse|Nantes|Bordeaux|Marseille|Rennes|Strasbourg|Nice|Montpellier|Grenoble|Aix-en-Provence|Issy-les-Moulineaux|La Défense|Puteaux|Courbevoie|Boulogne-Billancourt|Nanterre|Sophia[- ]Antipolis)\b/) || [])[1] || '';
+        offers.set(key, { tkey, site: s[1], url: x.url, title: x.title.replace(/\s*[|·]\s*(LinkedIn|Hellowork|Glassdoor|JobTeaser|Welcome to the Jungle).*$/i, '').replace(/^Offre d'emploi\s+/i, '').slice(0, 140), kind, place, snippet: x.description.replace(/\s+/g, ' ').slice(0, 180) });
+      }
+      const list = [...offers.values()].sort((a, b) => (a.kind === 'alternance' ? 0 : a.kind === 'stage' ? 1 : 2) - (b.kind === 'alternance' ? 0 : b.kind === 'stage' ? 1 : 2));
+      list.forEach(o => delete o.tkey);
+      return { offers: list.slice(0, 15), pages: [...pages.values()].slice(0, 8), alternance: list.filter(o => o.kind === 'alternance').length, provider: runs.find(r => r.provider)?.provider || '', error: err, at: Date.now() };
+    }, v => !v.error);
+  }
+  app.post('/api/prospects/jobs', safe(async (req, res) => {
+    const b = req.body || {};
+    if (!b.name) return res.status(400).json({ error: 'nom de société manquant' });
+    if (!searchProvider()) return res.status(400).json({ error: 'Scan des sites d\'emploi désactivé : ajoute TAVILY_API_KEY (gratuit sur app.tavily.com) ou SERPER_API_KEY / BRAVE_API_KEY' });
+    res.json(await webJobs(String(b.name).slice(0, 120), String(b.sigle || '').slice(0, 40), kwList(b.keywords)));
+  }));
 
   /* ----- Recherche web du nom du RSSI (Brave Search, ~1 000 recherches/mois offertes) -----
      Une recherche par société dans les profils LinkedIn PUBLICS indexés par le moteur (« Prénom Nom - RSSI - Société | LinkedIn »).
