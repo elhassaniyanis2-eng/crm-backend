@@ -11,6 +11,7 @@ import dns from 'node:dns/promises';
 import fs from 'node:fs';
 import os from 'node:os';
 import { execFile } from 'node:child_process';
+import { metierList } from './metiers.js';
 
 const RE_API = 'https://recherche-entreprises.api.gouv.fr/search';
 const BODACC = 'https://bodacc-datadila.opendatasoft.com/api/explore/v2.1/catalog/datasets/annonces-commerciales/records';
@@ -207,6 +208,7 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
     res.json(q.length < 2 ? [] : (await communes(q).catch(() => [])).map(x => ({ name: x.name, dep: x.dep, cp: x.cp })));
   }));
   app.get('/api/prospects/regions', (req, res) => res.json(REGIONS));
+  app.get('/api/prospects/metiers', (req, res) => res.json(metierList()));
   const km = (a, b) => { const R = 6371, rad = Math.PI / 180, dLa = (b.lat - a.lat) * rad, dLo = (b.lon - a.lon) * rad; const h = Math.sin(dLa / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLo / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); };
 
   function company(c, near) {
@@ -472,11 +474,42 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
       near: near ? { name: near.name, radius: near.radius, filtered: list.length } : null });
   }));
 
-  // Recherche par les offres d'alternance publiées (France Travail), puis contrôle de chaque société dans l'annuaire.
+  /* Offres d'alternance publiées sur LinkedIn, trouvées par le moteur de recherche configuré.
+     LinkedIn n'ouvre pas ses offres par API (ni par « Se connecter avec LinkedIn ») : seuls les titres et extraits du moteur
+     sont lus, aucune page LinkedIn n'est ouverte. Titre type : « Analyste SOC - alternance chez MGM Solutions — Bron ». */
+  function linkedinOffers(keywords, place) {
+    const kws = keywords.slice(0, 3), pl = String(place || '').trim();
+    return cached('li:' + kws.join('|').toLowerCase() + ':' + pl.toLowerCase(), async () => {
+      const qs = kws.map(k => `${k} alternance ${pl}`.trim()).concat(kws[0] ? [`alternant ${kws[0]} ${pl}`.trim()] : []);
+      const runs = await Promise.all(qs.map(q => searchRaw(q, ['linkedin.com'], 20)));
+      if (runs.every(r => r.error)) throw new Error(runs[0].error);
+      const out = new Map();
+      for (const x of runs.flatMap(r => r.results || [])) {
+        if (!/linkedin\.com\/jobs\/view\//.test(x.url)) continue; // pages de liste et publications : pas des offres
+        const key = x.url.split('?')[0];
+        if (out.has(key)) continue;
+        const t = x.title.replace(/\s*[|·-]\s*LinkedIn( Jobs)?\s*$/i, '').replace(/\s*(\.{3}|…)\s*$/, '').trim();
+        const rec = t.match(/^(.+?) (?:recrute pour des postes de|hiring) (.+?)(?: (?:à|in) (.+))?$/i); // « Société recrute pour des postes de Intitulé »
+        const m = rec ? null : t.match(/^(.*?)\s+(?:chez|at)\s+(.+?)(?:\s+[—–]\s+(.+))?$/);
+        let title = rec ? rec[2] : m ? m[1] : t, company = rec ? rec[1] : m ? m[2] : '', where = rec ? rec[3] || '' : m ? m[3] || '' : '';
+        const text = t + ' ' + x.description;
+        if (!/alternan|apprenti|contrat (de )?pro|work[- ]study|apprentice/i.test(text) || /\b(stage|stagiaire|internship)\b/i.test(title) && !/alternan|apprenti/i.test(title)) continue; // offres d'alternance seulement
+        if (!company) { const sl = decodeURIComponent(key).match(/-at-([a-z0-9-]+?)-\d{6,}$/i); if (sl) company = sl[1].replace(/-/g, ' '); }
+        if (!company) continue;
+        out.set(key, { id: key, title: title.replace(/\s*[-–]\s*$/, '').slice(0, 140), company: company.replace(/\s*[-–]\s*$/, '').trim(), siret: '', place: where.replace(/\s*([|·-]\s*LinkedIn.*|\.{3}.*|….*)$/i, '').trim(), date: String(x.date || '').slice(0, 10), contrat: 'alternance', source: 'LinkedIn', url: key });
+      }
+      return [...out.values()];
+    }, v => v.length > 0);
+  }
+
+  // Recherche par les offres d'alternance publiées (LinkedIn, et France Travail si ses clés sont présentes), puis contrôle de chaque société dans l'annuaire.
   app.post('/api/prospects/recruiting', safe(async (req, res) => {
-    if (!ftReady()) return res.status(400).json({ error: 'Clés France Travail manquantes : ajoute FT_CLIENT_ID et FT_CLIENT_SECRET dans .env (gratuit sur francetravail.io), puis relance l\'outil' });
+    if (!searchProvider() && !ftReady()) return res.status(400).json({ error: 'Recherche des offres LinkedIn désactivée : ajoute TAVILY_API_KEY (gratuit sur app.tavily.com) ou SERPER_API_KEY / BRAVE_API_KEY' });
     const b = req.body || {}, deps = depList(b.deps), kws = kwList(b.keywords).length ? kwList(b.keywords) : ['cybersécurité'];
-    const offers = await ftOffers(kws, deps);
+    const place = String(b.city || '').replace(/\(.*?\)/g, '').trim() || REGIONS[b.region] || '';
+    const parts = await Promise.allSettled([searchProvider() ? linkedinOffers(kws, place) : Promise.resolve([]), ftReady() ? ftOffers(kws, deps) : Promise.resolve([])]);
+    const offers = parts.flatMap(p => p.status === 'fulfilled' ? p.value : []);
+    if (!offers.length && parts.some(p => p.status === 'rejected')) return res.status(502).json({ error: parts.find(p => p.status === 'rejected').reason.message });
     // Une société par nom d'employeur (les offres anonymes sont ignorées).
     const byName = new Map();
     for (const o of offers) {
@@ -492,7 +525,8 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
         try {
           const d = await registry({ q: w.siren || w.name, per_page: '5', etat_administratif: 'A' });
           const rs = d.results || [];
-          const pick = (w.siren && rs.find(c => c.siren === w.siren)) || rs.find(c => norm(c.nom_complet) === norm(w.name) || norm(c.nom_raison_sociale) === norm(w.name) || norm(c.sigle) === norm(w.name)) || null;
+          const pick = (w.siren && rs.find(c => c.siren === w.siren)) || rs.find(c => norm(c.nom_complet) === norm(w.name) || norm(c.nom_raison_sociale) === norm(w.name) || norm(c.sigle) === norm(w.name))
+            || rs.find(c => norm(w.name).length >= 5 && norm(c.nom_complet).includes(norm(w.name))) || null; // « MGM Solutions » ↔ « MGM SOLUTIONS (MGM) »
           if (pick && !found.has(pick.siren)) found.set(pick.siren, company(pick));
         } catch {}
       }
@@ -502,7 +536,7 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
       (!minRank || (SIZE_RANK[c.effCode] ?? 0) >= minRank) && (!caMin || c.ca == null || c.ca >= caMin) &&
       inSector(SECTORS[b.sector], c.naf));
     list = await finish(list, offers);
-    res.json({ results: list, total: list.length, page: 1, pages: 1, ftReady: true, offersSeen: offers.length, anonymous: offers.filter(o => !o.company && !o.siret).length, employers: byName.size });
+    res.json({ results: list, total: list.length, page: 1, pages: 1, ftReady: ftReady(), linkedin: offers.filter(o => o.source === 'LinkedIn').length, offersSeen: offers.length, anonymous: offers.filter(o => !o.company && !o.siret).length, employers: byName.size });
   }));
 
   /* ----- Contact RSSI ----- */

@@ -117,6 +117,8 @@
   .score{font-variant-numeric:tabular-nums;font-weight:700;}
   .near{display:flex;gap:6px;} .near input{flex:1;min-width:0;} .near select{width:auto;flex:none;}
   .minimap{display:block;width:100%;height:170px;border:1px solid var(--line);border-radius:8px;margin:8px 0 4px;background:var(--soft);}
+  .fiche{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:6px 0;} .fiche ol{margin:4px 0 0 18px;padding:0;} .fiche li{margin:2px 0;}
+  @media (max-width:700px){.fiche{grid-template-columns:1fr;}}
   .ev{display:block;margin:3px 0;} .ev .k{font-size:11px;}
   .conf{display:block;margin:4px 0;} .conf .k{display:block;font-size:11px;}
   .jobs{margin:8px 0;padding-top:8px;border-top:1px dashed var(--line);} .jobs .offer .badge,.jobs .offer [class^="b-"]{font-size:10px;}
@@ -163,7 +165,7 @@
   <div class="warnbox hidden" id="offline" style="margin:20px 0 0">Cette page est un simple aperçu du fichier : la vérification et l'envoi ne peuvent pas fonctionner ici. Ouvre le CRM à l'adresse <a href="http://localhost:3000">http://localhost:3000</a> (ou double-clique sur « Lancer CRM.command »).</div>
   <section class="card" id="prosCard">
     <h2><span class="step">0</span>Trouver des prospects RSSI<span class="count hidden" id="pCount"></span></h2>
-    <div class="seg" id="pMode"><button data-p="registre" class="on">Par secteur et chiffre d'affaires</button><button data-p="recrute">Entreprises qui recrutent en alternance</button></div>
+    <div class="seg" id="pMode"><button data-p="registre" class="on">Par secteur et chiffre d'affaires</button><button data-p="recrute">Entreprises qui recrutent en alternance (LinkedIn)</button></div>
     <div class="pgrid">
       <label>Secteur<select id="pSector"></select></label>
       <label>Région<select id="pRegion"><option value="">Toute la France</option></select></label>
@@ -171,9 +173,11 @@
       <label>Autour de la ville <small>facultatif</small><span class="near"><input id="pCity" list="pCities" placeholder="ex. Lyon, Lille 59000" autocomplete="off"><select id="pRadius" aria-label="Rayon"><option value="5">5 km</option><option value="10">10 km</option><option value="20" selected>20 km</option><option value="30">30 km</option><option value="50">50 km</option></select></span><datalist id="pCities"></datalist></label>
       <label>Taille minimum<select id="pSize"><option value="">Toutes tailles</option><option value="20">20 salariés et plus</option><option value="50">50 salariés et plus</option><option value="250" selected>250 salariés et plus</option><option value="1000">1 000 salariés et plus</option></select></label>
       <label>Chiffre d'affaires minimum<select id="pCa"><option value="0">Peu importe</option><option value="2000000">2 M€</option><option value="10000000" selected>10 M€</option><option value="50000000">50 M€</option><option value="250000000">250 M€</option><option value="1000000000">1 Md€</option></select></label>
+      <label>Métier recherché <small>remplit les mots-clés</small><select id="pMetier"><option value="">Mots-clés libres</option></select></label>
       <label>Mots-clés des offres d'alternance <small>séparés par des virgules</small><input id="pKw" value="cybersécurité, sécurité informatique, réseaux"></label>
       <label id="pQBox">Nom ou mot-clé <small>facultatif</small><input id="pQ" placeholder="ex. assurance, Thales…"></label>
     </div>
+    <div class="keys hidden" id="pFiche"></div>
     <div class="row"><button class="btn" id="pSearch">Rechercher</button><span class="muted" id="pStatus"></span></div>
     <div class="keys hidden" id="pKeys"></div>
     <div class="ptool hidden" id="pTools">
@@ -894,7 +898,7 @@ function jobsBlock(p){
   if(j.error&&!(j.offers||[]).length)return `<div class="jobs"><span style="color:var(--bad)">${esc(cap(j.error))}</span></div>`;
   const KIND={alternance:"b-ok",stage:"b-wait",emploi:"b-wait"};
   let h=`<div class="jobs"><span class="k">Sites d'emploi (${esc(j.provider||"recherche web")}) : ${j.alternance} offre${j.alternance>1?"s":""} d'alternance, ${(j.offers||[]).length} au total</span>`;
-  h+=(j.offers||[]).map(o=>`<span class="offer"><a href="${esc(o.url)}" target="_blank" rel="noopener noreferrer">${esc(o.title)}</a> ${B(KIND[o.kind]||"b-wait",esc(o.kind))}<br><span class="k">${esc([o.site,o.place].filter(Boolean).join(" · "))}</span></span>`).join("");
+  h+=(j.offers||[]).map(o=>`<span class="offer"><a href="${esc(o.url)}" target="_blank" rel="noopener noreferrer">${esc(o.title)}</a> ${B(KIND[o.kind]||"b-wait",esc(o.kind))}${metierOf(o.title)?" "+B("b-ok",esc(metierOf(o.title))):""}<br><span class="k">${esc([o.site,o.place].filter(Boolean).join(" · "))}</span></span>`).join("");
   if((j.pages||[]).length)h+=`<span class="k">Pages carrière de la société :</span><div class="links">${j.pages.map(x=>lk(x.url,x.site)).join("")}</div>`;
   return h+`<div class="links"><button class="btn ghost small" data-act="jobs">Relancer le scan</button></div></div>`;
 }
@@ -967,6 +971,8 @@ function pScore(p){
   else if(p.jobs&&p.jobs.offers&&p.jobs.offers.length)add(8,p.jobs.offers.length+" offre"+(p.jobs.offers.length>1?"s":"")+" (stage ou emploi) en ligne : la société recrute");
   const lv=id=>((p.compliance||[]).find(x=>x.id===id)||{}).level;
   if(lv("nis2")==="oblig")add(10,"NIS2 : entité essentielle probable (obligations de cybersécurité)");else if(lv("nis2")==="probable")add(8,"NIS2 : entité importante probable");else if(!p.compliance&&p.nis2)add(10,"Secteur concerné par la directive NIS2");
+  const selM=metierBy($("pMetier").value);
+  if(selM){const lb=selM.label.replace(/ \(.*\)$/,"").split(",")[0],n=(p.offers||[]).concat((p.jobs&&p.jobs.offers)||[]).filter(o=>metierOf(o.title)===lb).length;if(n)add(5,n+" offre"+(n>1?"s":"")+" pour le métier recherché ("+lb+")");}
   if(lv("dora")==="oblig")add(5,"Soumise à DORA (résilience numérique du secteur financier)");
   const re=recentEv(p),wp=webProj(p);
   if(re.length||wp.length)add(5,"Projet récent ("+[...new Set(re.map(e=>e.label).concat(wp.flatMap(n=>n.types.map(t=>t.label))))].slice(0,3).join(", ")+") : intégration des systèmes, besoins cyber");
@@ -1012,8 +1018,8 @@ function pMore(p){
   b.push(`<div class="blk"><h4>Projets : fusions, rachats, agrandissements</h4><div>${projBlock(p)}</div></div>`);
   b.push(`<div class="blk"><h4>Conformité et certifications</h4><div>${confBlock(p)}</div></div>`);
   const jl=p.jobLinks||{};
-  b.push(`<div class="blk"><h4>Recrutement en alternance</h4><div>${p.offers&&p.offers.length?p.offers.map(o=>`<span class="offer"><a href="${esc(o.url)}" target="_blank" rel="noopener noreferrer">${esc(o.title)}</a><br><span class="k">${esc([o.contrat,o.place,frD(o.date)].filter(Boolean).join(" · "))}</span></span>`).join("")
-    :p.offers?'<span class="k">Aucune offre trouvée pour tes mots-clés parmi les offres France Travail.</span>':'<span class="k">France Travail : clé absente.</span>'}
+  b.push(`<div class="blk"><h4>Recrutement en alternance</h4><div>${p.offers&&p.offers.length?p.offers.map(o=>{const mt=metierOf(o.title);return `<span class="offer"><a href="${esc(o.url)}" target="_blank" rel="noopener noreferrer">${esc(o.title)}</a>${mt?" "+B("b-ok",esc(mt)):""}<br><span class="k">${esc([o.source||"France Travail",o.contrat,o.place,frD(o.date)].filter(Boolean).join(" · "))}</span></span>`;}).join("")
+    :p.offers?'<span class="k">Aucune offre trouvée pour tes mots-clés.</span>':""}
     ${jobsBlock(p)}
     <span class="k">Rechercher soi-même :</span><div class="links">${lk(jl.francetravail||"#","France Travail")}${lk(jl.indeed||"#","Indeed")}${lk(jl.wttj||"#","Welcome to the Jungle")}${lk(jl.linkedin||"#","LinkedIn Jobs")}</div></div></div>`);
   const r=p.rssi,m=p.manual||{};
@@ -1072,23 +1078,41 @@ function pRender(){
 function pPaint(p){const el=$("pList").querySelector('.item[data-s="'+p.siren+'"]');if(el){const t=document.createElement("template");t.innerHTML=pItem(p).trim();el.replaceWith(t.content.firstElementChild);}}
 function pKeys(){
   const w=[];
-  if(CONFIG.ftReady===false)w.push("<b>Signal « recrute en alternance » désactivé.</b> Crée une application gratuite sur francetravail.io (API Offres d'emploi v2), puis mets <code>FT_CLIENT_ID</code> et <code>FT_CLIENT_SECRET</code> dans <code>.env</code>.");
+  if(CONFIG.webReady===false&&CONFIG.ftReady===false)w.push("<b>Recherche des entreprises qui recrutent désactivée.</b> Les offres LinkedIn sont trouvées par le moteur de recherche : ajoute <code>TAVILY_API_KEY</code> (gratuit sur app.tavily.com).");
   if(CONFIG.webReady===false)w.push("<b>Recherche automatique des noms de RSSI désactivée.</b> Ajoute une clé <code>TAVILY_API_KEY</code> (app.tavily.com : 1 000 recherches gratuites par mois, sans carte bancaire), ou <code>SERPER_API_KEY</code> / <code>BRAVE_API_KEY</code>. L'outil trouve alors le nom du RSSI dans les profils LinkedIn publics, construit son email, et scanne les offres d'alternance sur les sites d'emploi.");
-  if(CONFIG.hunterReady===false)w.push("<b>Recherche automatique des RSSI désactivée.</b> Ajoute une clé gratuite <code>HUNTER_API_KEY</code> (hunter.io, 25 sociétés par mois). Sans clé : trouve le nom du RSSI sur LinkedIn, saisis-le, l'outil génère son email.");
   $("pKeys").innerHTML=w.join("<br>");$("pKeys").classList.toggle("hidden",!w.length);
-  $("pMode").querySelector('[data-p="recrute"]').title=CONFIG.ftReady===false?"Nécessite les clés France Travail":"";
+  $("pMode").querySelector('[data-p="recrute"]').title=CONFIG.webReady===false&&CONFIG.ftReady===false?"Nécessite TAVILY_API_KEY":"Offres d'alternance publiées sur LinkedIn, trouvées par le moteur de recherche";
+}
+// Référentiel des métiers : intitulés de recherche, 10 mots-clés et 10 KPI des fiches de poste.
+var METIERS=[];
+const metierBy=k=>METIERS.find(m=>m.key===k);
+function pFiche(){
+  const m=metierBy($("pMetier").value);
+  $("pFiche").classList.toggle("hidden",!m);if(!m)return;
+  $("pFiche").innerHTML=`<b>${esc(m.label)}</b> <span class="k">· code ROME ${esc(m.rome)}</span>
+    <div class="fiche"><div><span class="k">Top 10 des KPI des fiches de poste</span><ol>${m.kpis.map(k=>"<li>"+esc(k)+"</li>").join("")}</ol></div>
+    <div><span class="k">Top 10 des mots-clés et compétences</span><ol>${m.keywords.map(k=>"<li>"+esc(k)+"</li>").join("")}</ol></div></div>
+    <span class="k">Intitulés cherchés dans les offres : ${esc(m.search.join(", "))}</span>`;
+}
+// Métier d'une offre d'après son intitulé (le métier choisi d'abord).
+function metierOf(title){
+  const t=normT(title),sel=metierBy($("pMetier").value),list=sel?[sel,...METIERS.filter(m=>m!==sel)]:METIERS;
+  const hit=list.find(m=>m.search.some(s=>{const n=normT(s);return n.length>=3&&new RegExp("\\b"+n.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")+"\\b").test(t);}));
+  return hit?hit.label.replace(/ \(.*\)$/,"").split(",")[0]:"";
 }
 async function pInit(){
   try{const r=await fetch("/api/prospects/sectors");if(r.ok){const sec=await r.json(),gs=[...new Set(sec.map(x=>x.group))];$("pSector").innerHTML=gs.map(g=>`<optgroup label="${esc(g)}">`+sec.filter(x=>x.group===g).map(x=>`<option value="${x.key}"${x.cyber?" data-c":""}>${x.key==="cyber"?"🛡 ":""}${esc(x.label)}${x.cyber?" 🛡":""}</option>`).join("")+"</optgroup>").join("");$("pSector").value="numerique";}}catch{}
+  try{const r=await fetch("/api/prospects/metiers");if(r.ok){METIERS=await r.json();const gs=[...new Set(METIERS.map(m=>m.group))];$("pMetier").innerHTML='<option value="">Mots-clés libres</option>'+gs.map(g=>`<optgroup label="${esc(g)}">`+METIERS.filter(m=>m.group===g).map(m=>`<option value="${m.key}">${esc(m.label)}</option>`).join("")+"</optgroup>").join("");}}catch{}
   try{const r=await fetch("/api/prospects/regions");if(r.ok){const rg=await r.json();$("pRegion").innerHTML='<option value="">Toute la France</option>'+Object.entries(rg).sort((a,b)=>a[1].localeCompare(b[1])).map(([k,v])=>`<option value="${k}">${esc(v)}</option>`).join("");}}catch{}
-  try{const f=JSON.parse(localStorage.getItem("crm_pfiltres")||"{}");["pSector","pRegion","pDeps","pCity","pRadius","pSize","pCa","pKw","pQ"].forEach(id=>{if(f[id]!=null)$(id).value=f[id];});}catch{}
+  try{const f=JSON.parse(localStorage.getItem("crm_pfiltres")||"{}");["pSector","pRegion","pDeps","pCity","pRadius","pSize","pCa","pMetier","pKw","pQ"].forEach(id=>{if(f[id]!=null)$(id).value=f[id];});}catch{}
+  pFiche();
 }
 async function pSearch(more){
   if(OFFLINE){toast("La prospection ne marche pas dans cet aperçu : ouvre http://localhost:3000","bad");return;}
   if(PBUSY)return;
-  if(PMODE==="recrute"&&CONFIG.ftReady===false){toast("Ce mode a besoin des clés France Travail (voir l'encadré).","bad");return;}
+  if(PMODE==="recrute"&&CONFIG.webReady===false&&CONFIG.ftReady===false){toast("Ce mode a besoin de TAVILY_API_KEY (voir l'encadré).","bad");return;}
   const body={sector:$("pSector").value,region:$("pRegion").value,city:$("pCity").value.trim(),radius:+$("pRadius").value,deps:$("pDeps").value,size:$("pSize").value,caMin:+$("pCa").value,keywords:$("pKw").value,q:$("pQ").value.trim(),page:more?PPAGE+1:1};
-  try{localStorage.setItem("crm_pfiltres",JSON.stringify(Object.fromEntries(["pSector","pRegion","pDeps","pCity","pRadius","pSize","pCa","pKw","pQ"].map(id=>[id,$(id).value]))));}catch{}
+  try{localStorage.setItem("crm_pfiltres",JSON.stringify(Object.fromEntries(["pSector","pRegion","pDeps","pCity","pRadius","pSize","pCa","pMetier","pKw","pQ"].map(id=>[id,$(id).value]))));}catch{}
   PBUSY=true;$("pSearch").disabled=true;$("pMore").disabled=true;$("pStatus").innerHTML='<span class="spin"></span> Recherche en cours…';
   try{
     const j=await pPost(PMODE==="recrute"?"/api/prospects/recruiting":"/api/prospects/search",body);
@@ -1098,7 +1122,7 @@ async function pSearch(more){
     PPAGE=j.page;PPAGES=j.pages;PLAST=j;
     const n=PROS.length,rec=PROS.filter(p=>p.offers&&p.offers.length).length;
     $("pStatus").textContent=PMODE==="recrute"
-      ?j.offersSeen+" offres analysées, "+(j.employers||0)+" employeurs nommés"+(j.anonymous?" ("+j.anonymous+" offres anonymes ignorées)":"")+" → "+n+" société"+(n>1?"s":"")+" retenue"+(n>1?"s":"")+" après tes filtres."
+      ?j.offersSeen+" offres analysées"+(j.linkedin!=null?" (dont "+j.linkedin+" sur LinkedIn)":"")+", "+(j.employers||0)+" employeurs nommés"+(j.anonymous?" ("+j.anonymous+" offres anonymes ignorées)":"")+" → "+n+" société"+(n>1?"s":"")+" retenue"+(n>1?"s":"")+" après tes filtres."
       :(j.near?n+" société"+(n>1?"s":"")+" avec un établissement à moins de "+j.near.radius+" km de "+j.near.name+" (les plus grandes d'abord)":j.total.toLocaleString("fr-FR")+" société"+(j.total>1?"s":"")+" correspondent · "+n+" affichée"+(n>1?"s":""))+(body.sector==="cyber"?" · scan de "+$("pSector").querySelectorAll("option[data-c]").length+" industries, quelques sociétés de chacune (« Charger plus de résultats » pour continuer)":"")+(j.offersSeen!=null?" · "+rec+" recrute"+(rec>1?"nt":"")+" en alternance ("+j.offersSeen+" offres analysées)":"")+(j.ftError?" · France Travail : "+j.ftError:"")+(j.failed?" · "+j.failed+" industrie"+(j.failed>1?"s":"")+" non chargée"+(j.failed>1?"s":"")+" (annuaire saturé, relance la recherche)":"");
   }catch(e){$("pStatus").innerHTML='<span style="color:var(--bad)">Recherche impossible : '+esc(e.message)+"</span>";toast("Recherche impossible : "+e.message,"bad");}
   PBUSY=false;$("pSearch").disabled=false;$("pMore").disabled=false;pRender();
@@ -1123,7 +1147,8 @@ $("pMode").onclick=e=>{const b=e.target.closest("[data-p]");if(!b||PBUSY)return;
 $("pSearch").onclick=()=>pSearch(false);$("pMore").onclick=()=>pSearch(true);
 let CITY_T;$("pCity").addEventListener("input",()=>{clearTimeout(CITY_T);const q=$("pCity").value.trim();if(q.length<2||/\(\d/.test(q))return;CITY_T=setTimeout(async()=>{try{const r=await fetch("/api/prospects/cities?q="+encodeURIComponent(q));const l=r.ok?await r.json():[];$("pCities").innerHTML=l.map(c=>`<option value="${esc(c.name+" ("+c.cp+")")}">`).join("");}catch{}},250);});
 ["pDeps","pQ","pKw","pCity"].forEach(id=>$(id).addEventListener("keydown",e=>{if(e.key==="Enter")pSearch(false);}));
-$("pHide").onchange=pRender;$("pInd").onchange=pRender;$("pSort").onchange=pRender;
+$("pHide").onchange=pRender;
+$("pMetier").onchange=()=>{const m=metierBy($("pMetier").value);if(m)$("pKw").value=m.search.join(", ");pFiche();pRender();};$("pInd").onchange=pRender;$("pSort").onchange=pRender;
 $("pAll").onchange=()=>{pShown().forEach(p=>$("pAll").checked?PSEL.add(p.siren):PSEL.delete(p.siren));pRender();};
 $("pList").onclick=e=>{
   const it=e.target.closest(".item");if(!it)return;
