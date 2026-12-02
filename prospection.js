@@ -932,6 +932,7 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
   }
 
   app.post('/api/rssi', safe(async (req, res) => {
+    const canProbe = req.session?.role !== 'user'; // la sonde SMTP est réservée aux administrateurs
     const b = req.body || {}, name = String(b.name || '').slice(0, 120), sigle = String(b.sigle || '').slice(0, 40);
     const first = String(b.first || '').trim(), last = String(b.last || '').trim();
     const out = { domain: '', domainSource: '', pattern: '', contacts: [], guess: null, hunter: hunterKey() ? '' : 'non configuré', notes: [] };
@@ -995,7 +996,7 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
         if (!out.pattern && known) { out.pattern = known.pattern; out.patternSource = known.source === 'Hunter' ? 'Hunter' : 'appris sur ' + known.count + ' adresse' + (known.count > 1 ? 's' : '') + ' connue' + (known.count > 1 ? 's' : ''); }
         const pats = out.pattern ? [out.pattern, ...PATTERNS.filter(p => p !== out.pattern)] : PATTERNS;
         const cands = [...new Set(pats.map(p => applyPattern(p, first, last, d.domain)).filter(Boolean))];
-        const pr = await probe(d.domain, cands);
+        const pr = canProbe ? await probe(d.domain, cands) : { note: 'non testée (sonde SMTP réservée aux administrateurs)' };
         out.guess = { email: pr.confirmed || cands[0], confirmed: !!pr.confirmed, candidates: cands.slice(0, 5),
           note: pr.confirmed ? pr.note : (out.pattern ? 'construit avec le format d\'adresse de la société (' + out.pattern + (out.patternSource ? ', ' + out.patternSource : '') + ')' : 'format le plus courant (prénom.nom), à confirmer') + ' — ' + pr.note };
       }

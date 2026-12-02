@@ -33,7 +33,17 @@ Pour chaque contact vérifié, la fiche affiche :
 
 ## Partage et mot de passe
 
-- **Mot de passe** : si `CRM_PASSWORD` est renseigné dans `.env`, l'outil demande une connexion avant d'afficher la page ou d'exécuter quoi que ce soit (vérification, envoi). Une connexion dure 12 heures ; relancer l'outil déconnecte tout le monde. Après 8 mots de passe faux, les tentatives sont bloquées un quart d'heure.
+- **Comptes et rôles** : l'outil demande un identifiant et un mot de passe avant d'afficher quoi que ce soit.
+  - **Administrateur** : tout le CRM (modifiable), y compris la recherche d'alternance (mode LinkedIn, métiers, scan des offres), l'import, l'envoi, le pipeline et la page **Réglages**.
+  - **Utilisateur** : uniquement la recherche des RSSI (recherche de sociétés, fiches, projets et certifications, « Trouver les RSSI », export). Pas de recherche d'alternance, d'import, de pipeline ni de réglages : ces fonctions sont masquées et refusées par le serveur. Le SMTP lui est entièrement coupé : aucun envoi (premier message, relance), aucune vérification ni sonde SMTP des adresses, et le compte d'envoi ne lui est pas affiché. Seul l'administrateur peut envoyer.
+  - **Créer le compte administrateur** : sur Render, connecte-toi une première fois avec l'identifiant vide et `CRM_PASSWORD` : la page de création de l'administrateur s'ouvre (et rien d'autre). En local sans accès protégé, le lien « Créer le compte administrateur » est dans la barre du haut. On peut aussi définir `ADMIN_USER` et `ADMIN_PASSWORD` dans les variables d'environnement.
+  - **Plus de mot de passe d'équipe** : `CRM_PASSWORD` n'ouvre jamais le CRM, et il est refusé dès qu'un administrateur existe. Seuls les comptes (administrateur ou utilisateurs créés) donnent accès.
+- **Page Réglages** (`/admin`, à part du CRM, administrateurs seulement) :
+  - créer un utilisateur (identifiant, nom, email facultatif, rôle) avec un mot de passe **que tu choisis toi-même**, sans email ; ou un mot de passe provisoire généré, affiché une seule fois (bouton « Copier »), et envoyé par email si tu le souhaites ;
+  - option « changer le mot de passe à la première connexion » ;
+  - liste des comptes (statut, création, dernière connexion), export, « Définir le mot de passe », « Générer un provisoire », désactiver, supprimer (le dernier administrateur est protégé).
+
+  Les mots de passe sont hachés (scrypt) dans `users.json` (dans `DATA_DIR`, jamais publié sur Git) : personne ne peut les relire. Chacun peut changer le sien avec le lien « Mot de passe ». Une connexion dure 12 heures ; relancer l'outil déconnecte tout le monde. Après 8 essais faux, les tentatives sont bloquées un quart d'heure.
 - **Même réseau** : les personnes sur le même Wi-Fi ouvrent `http://<adresse-du-Mac>:3000`.
 - **Internet** : double-clique sur `Partager CRM.command`. Le lien ne fonctionne que tant que sa fenêtre reste ouverte et que le Mac est allumé. Il essaie dans l'ordre :
   1. **ngrok** (si `NGROK_AUTHTOKEN` et `NGROK_DOMAIN` sont remplis dans `.env`) : adresse fixe, toujours la même.
@@ -52,7 +62,7 @@ Le dépôt contient `render.yaml` pour un hébergement sur [Render](https://rend
 2. Sur Render : **New + → Blueprint**, choisis le dépôt, puis saisis les valeurs demandées (`CRM_PASSWORD`, réglages SMTP, identité). Elles restent chez Render, jamais dans le dépôt.
 3. Render donne une adresse fixe `https://….onrender.com`.
 
-À savoir : sans `CRM_PASSWORD`, l'outil hébergé refuse de démarrer. `render.yaml` est réglé sur l'offre payante « Starter » : pas de mise en veille, envoi d'emails possible (ports 465 et 587), et un disque de 1 Go qui conserve `desinscrits.txt`. Fais un envoi test vers ta propre adresse après la mise en ligne. Pour l'offre gratuite, remplace `plan: starter` par `plan: free` et supprime le bloc `disk` : le service se met alors en veille après 15 minutes, l'envoi d'emails est bloqué et la liste des désinscrits est effacée à chaque redémarrage.
+À savoir : sans `CRM_PASSWORD` (ou un compte administrateur), l'outil hébergé refuse de démarrer. `render.yaml` est réglé sur l'offre payante « Starter » : pas de mise en veille, envoi d'emails possible (ports 465 et 587), et un disque de 1 Go qui conserve `desinscrits.txt`. Fais un envoi test vers ta propre adresse après la mise en ligne. Pour l'offre gratuite, remplace `plan: starter` par `plan: free` et supprime le bloc `disk` : le service se met alors en veille après 15 minutes, l'envoi d'emails est bloqué et la liste des désinscrits est effacée à chaque redémarrage.
 
 ## Ce que l'outil fait / ne fait pas
 

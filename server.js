@@ -8,7 +8,8 @@ import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { parsePhoneNumberFromString } from 'libphonenumber-js/max';
 import { registerProspection, SECTORS } from './prospection.js';
-import { registerPipeline } from './pipeline.js'; // version complète : distingue mobile et fixe
+import { registerPipeline } from './pipeline.js';
+import { registerAuth } from './users.js'; // version complète : distingue mobile et fixe
 
 const app = express();
 app.disable('x-powered-by');
@@ -21,22 +22,10 @@ app.use(express.json({ limit: '2mb' }));
 // Une fonction asynchrone qui échoue renvoie une erreur propre au lieu de laisser la demande sans réponse.
 const safe = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
-/* ---------- Accès protégé par mot de passe ---------- */
-// Si CRM_PASSWORD est renseigné dans .env, toute la page et toutes les fonctions (vérification, envoi) exigent une
-// connexion. Indispensable dès que l'outil est partagé (réseau local ou lien Internet) : sans cela, n'importe qui
-// ouvrant le lien pourrait envoyer des messages depuis ton compte.
-const PASSWORD = (process.env.CRM_PASSWORD || '').trim();
-// Hébergé en ligne (Render ou HOSTED=true) : le mot de passe devient obligatoire, sinon l'outil refuse de démarrer.
+/* ---------- Accès protégé : comptes et page Réglages (voir users.js) ---------- */
+// Administrateur : ADMIN_USER et ADMIN_PASSWORD. Utilisateurs : créés depuis /admin. CRM_PASSWORD : mot de passe d'équipe (facultatif).
+// Hébergé en ligne (Render ou HOSTED=true), l'outil refuse de démarrer sans accès protégé.
 const HOSTED = !!process.env.RENDER || String(process.env.HOSTED).toLowerCase() === 'true';
-if (HOSTED && !PASSWORD) {
-  console.error("\n  Démarrage refusé : l'outil est hébergé en ligne mais CRM_PASSWORD n'est pas défini.\n  Ajoute CRM_PASSWORD dans les variables d'environnement de l'hébergeur.\n");
-  process.exit(1);
-}
-const SESSION_MS = 12 * 60 * 60 * 1000; // une connexion dure 12 heures
-const sessions = new Map(); // jeton -> date d'expiration (en mémoire : relancer l'outil déconnecte tout le monde)
-const failures = []; // échecs de connexion récents : { t, ip }
-const sha = s => crypto.createHash('sha256').update(String(s)).digest();
-const cookieOf = (req, name) => (req.headers.cookie || '').split(';').map(c => c.trim().split('=')).find(c => c[0] === name)?.[1] || '';
 // Derrière un tunnel (ngrok, Cloudflare, Pinggy) la connexion arrive de la machine elle-même : l'adresse du visiteur
 // est alors dans un en-tête ajouté par le tunnel. Hors tunnel, on ne fait jamais confiance à ces en-têtes.
 const clientIp = req => {
@@ -46,57 +35,16 @@ const clientIp = req => {
   return fwd || direct;
 };
 const isHttps = req => req.secure || String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https';
-function loggedIn(req) {
-  const exp = sessions.get(cookieOf(req, 'crm_session'));
-  return !!exp && exp > Date.now();
-}
 const esc = s => String(s || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const loginPage = msg => `<!DOCTYPE html><html lang="fr"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="robots" content="noindex"><title>Connexion — CRM</title>
-<style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f4f5f7;color:#0f172a;font-family:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;font-size:14px;padding:16px}
-form{width:100%;max-width:360px;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:28px;box-shadow:0 1px 3px rgba(15,23,42,.06)}
-.logo{width:36px;height:36px;border-radius:9px;background:#1d4ed8;display:grid;place-items:center;margin-bottom:16px}h1{font-size:17px;margin:0 0 4px}p{margin:0 0 18px;color:#64748b;font-size:13px}
-label{display:block;font-weight:600;font-size:13px;margin-bottom:6px;color:#334155}input{width:100%;border:1px solid #cbd5e1;border-radius:8px;padding:10px 12px;font-size:14px;font-family:inherit}
-input:focus{outline:none;border-color:#1d4ed8;box-shadow:0 0 0 3px rgba(29,78,216,.14)}button{width:100%;margin-top:14px;background:#1d4ed8;color:#fff;border:0;border-radius:8px;padding:10px;font-size:14px;font-weight:600;font-family:inherit;cursor:pointer}button:hover{background:#1e3a8a}
-.err{margin:0 0 14px;padding:9px 12px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;font-size:13px;font-weight:600}</style></head>
-<body><form method="post" action="/login"><div class="logo"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></div>
-<h1>CRM · Vérification &amp; envoi</h1><p>Accès réservé. Saisis le mot de passe pour continuer.</p>${msg ? `<div class="err">${esc(msg)}</div>` : ''}
-<label for="pw">Mot de passe</label><input id="pw" name="password" type="password" autocomplete="current-password" autofocus required><button type="submit">Se connecter</button></form></body></html>`;
 
 // Contrôle de bon fonctionnement pour l'hébergeur (ne révèle rien).
 app.get('/healthz', (req, res) => res.type('text').send('ok'));
 
-if (PASSWORD) {
-  app.use((req, res, next) => { res.set('X-Robots-Tag', 'noindex, nofollow'); next(); });
-  app.get('/login', (req, res) => (loggedIn(req) ? res.redirect('/') : res.send(loginPage(''))));
-  app.post('/login', express.urlencoded({ extended: false, limit: '2kb' }), (req, res) => {
-    const now = Date.now(), ip = clientIp(req);
-    while (failures.length && now - failures[0].t > 15 * 60 * 1000) failures.shift();
-    // Anti-essais en série : 8 échecs par adresse ou 40 au total sur 15 minutes bloquent les nouvelles tentatives.
-    if (failures.filter(f => f.ip === ip).length >= 8 || failures.length >= 40) {
-      return res.status(429).send(loginPage('Trop de tentatives. Réessaie dans un quart d\'heure.'));
-    }
-    if (!crypto.timingSafeEqual(sha(req.body?.password || ''), sha(PASSWORD))) {
-      failures.push({ t: now, ip });
-      return res.status(401).send(loginPage('Mot de passe incorrect.'));
-    }
-    for (const [k, exp] of sessions) if (exp < now) sessions.delete(k);
-    const token = crypto.randomBytes(32).toString('hex');
-    sessions.set(token, now + SESSION_MS);
-    res.set('Set-Cookie', `crm_session=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${SESSION_MS / 1000}${isHttps(req) ? '; Secure' : ''}`);
-    res.redirect('/');
-  });
-  app.get('/logout', (req, res) => {
-    sessions.delete(cookieOf(req, 'crm_session'));
-    res.set('Set-Cookie', 'crm_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0');
-    res.redirect('/login');
-  });
-  // Tout le reste (page, vérifications, envoi) est fermé tant qu'on n'est pas connecté.
-  app.use((req, res, next) => {
-    if (loggedIn(req)) return next();
-    if (req.path.startsWith('/api/')) return res.status(401).json({ error: 'Session expirée : recharge la page et reconnecte-toi' });
-    res.redirect('/login');
-  });
-}
+if (process.env.DATA_DIR) fs.mkdirSync(process.env.DATA_DIR, { recursive: true });
+const auth = registerAuth(app, {
+  file: (process.env.DATA_DIR ? process.env.DATA_DIR.replace(/\/+$/, '') + '/' : '') + 'users.json',
+  hosted: HOSTED, isHttps, clientIp, esc, sendMail: systemMail,
+});
 
 // Page principale : envoyée compressée (4 fois plus légère), et pas renvoyée du tout si le navigateur l'a déjà.
 let pageCache = null;
@@ -524,7 +472,6 @@ const autoSent = new Map(); // adresse -> date du dernier envoi
 // Liste des désinscrits : une adresse par ligne dans desinscrits.txt. Aucun envoi ne part vers ces adresses.
 const DATA_PREFIX = process.env.DATA_DIR ? process.env.DATA_DIR.replace(/\/+$/, '') + '/' : ''; // DATA_DIR : dossier conservé par l'hébergeur
 const UNSUB_FILE = DATA_PREFIX + 'desinscrits.txt';
-if (process.env.DATA_DIR) fs.mkdirSync(process.env.DATA_DIR, { recursive: true });
 if (!fs.existsSync(UNSUB_FILE)) {
   fs.writeFileSync(UNSUB_FILE, "# Adresses qui ont demandé à ne plus recevoir de messages (réponse STOP).\n# Une adresse par ligne. L'outil refuse tout envoi vers ces adresses.\n");
 }
@@ -539,11 +486,14 @@ const identityOk = () => !!(process.env.SENDER_IDENTITY || '').trim() && !EXAMPL
 // Infos utiles à la page (aucun secret) : l'envoi est-il prêt, quelle limite de débit, etc.
 app.get('/api/config', (req, res) => {
   const pass = (process.env.SMTP_PASS || '').replace(/\s+/g, '');
+  const limited = req.session?.role === 'user'; // simple utilisateur : aucun envoi, aucune information sur le compte d'envoi
+  if (limited) return res.json({ from: '', smtpReady: false, sendAllowed: false, identityOk: false, auth: true, pappersReady: !!(process.env.PAPPERS_API_KEY || '').trim(), ftReady: false, hunterReady: pros.hunterReady(), webReady: pros.webReady(), webProvider: pros.webProvider(), smtpProbe: false, maxPerMin: 0, unsubscribed: 0 });
   res.json({
+    sendAllowed: true,
     from: process.env.SMTP_FROM || process.env.SMTP_USER || '',
     smtpReady: !!process.env.SMTP_HOST && !!pass && !/^COLLE_ICI|^motdepasse/i.test(pass),
     identityOk: identityOk(),
-    auth: !!PASSWORD,
+    auth: auth.enabled(),
     pappersReady: !!(process.env.PAPPERS_API_KEY || '').trim(),
     ftReady: pros.ftReady(),
     hunterReady: pros.hunterReady(),
@@ -591,6 +541,15 @@ async function deliver({ to, subject, text, inReplyTo, references }) {
   }
 }
 
+// Message de service (identifiants d'un utilisateur) : sans pied de page de prospection ni liste de désinscription.
+async function systemMail({ to, subject, text }) {
+  if (!process.env.SMTP_HOST) return { ok: false, error: 'SMTP non configuré : les identifiants ne sont pas partis, transmets-les toi-même' };
+  const pass = (process.env.SMTP_PASS || '').replace(/\s+/g, '');
+  if (!pass || /^COLLE_ICI|^motdepasse/i.test(pass)) return { ok: false, error: "mot de passe d'envoi (SMTP_PASS) manquant : les identifiants ne sont pas partis" };
+  try { const info = await getTransport().sendMail({ from: process.env.SMTP_FROM || process.env.SMTP_USER, to, subject, text }); return { ok: true, id: info.messageId }; }
+  catch (e) { if (['EAUTH', 'ECONNECTION', 'ETIMEDOUT', 'ESOCKET'].includes(e.code)) transporter = null; return { ok: false, error: 'envoi impossible : ' + (e.code === 'EAUTH' ? 'connexion refusée par le serveur mail' : e.message) }; }
+}
+
 /* ---------- Pipeline et relances (voir pipeline.js) ---------- */
 const pipe = registerPipeline(app, { safe, file: DATA_PREFIX + 'pipeline.json', deliver, unsubscribed, identityOk, EMAIL_RE });
 
@@ -619,7 +578,7 @@ app.use((err, req, res, next) => {
   res.status(bad ? 400 : 500).json({ error: bad ? 'demande illisible ou trop volumineuse' : 'erreur interne du serveur' });
 });
 
-const server = app.listen(PORT, () => console.log(`\n  Outil de vérification + envoi : http://localhost:${PORT}\n  Accès : ${PASSWORD ? 'protégé par mot de passe (CRM_PASSWORD)' : 'OUVERT, sans mot de passe — ne partage pas le lien'}\n`));
+const server = app.listen(PORT, () => console.log(`\n  Outil de vérification + envoi : http://localhost:${PORT}\n  Accès : ${auth.enabled() ? 'protégé (' + [auth.adminOn() && 'administrateur', auth.legacy() && 'mot de passe d\'équipe', 'comptes utilisateurs'].filter(Boolean).join(', ') + ')' : 'OUVERT, sans mot de passe — ne partage pas le lien'}\n`));
 server.on('error', e => {
   console.error(e.code === 'EADDRINUSE' ? `\n  Le port ${PORT} est déjà utilisé : l'outil tourne sans doute déjà (http://localhost:${PORT}).\n` : e.message);
   process.exit(1);

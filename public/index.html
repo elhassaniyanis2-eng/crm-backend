@@ -16,7 +16,11 @@
   .hero-in{max-width:1040px;margin:0 auto;display:flex;gap:12px;align-items:center;height:60px;}
   .logo{width:32px;height:32px;border-radius:8px;background:var(--brand);display:grid;place-items:center;flex:none;}
   .logo svg{width:18px;height:18px;}
-  .logout{margin-left:auto;color:#cbd5e1;font-size:12.5px;font-weight:600;text-decoration:none;border:1px solid #334155;border-radius:6px;padding:5px 10px;white-space:nowrap;} .logout:hover{color:#fff;border-color:#64748b;}
+  body.limited .adm{display:none!important;}
+  .topnav{margin-left:auto;display:flex;gap:8px;align-items:center;min-width:0;}
+  @media(max-width:700px){.who{display:none;}.hero p{display:none;}}
+  .who{color:#94a3b8;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:180px;}
+  .logout{color:#cbd5e1;font-size:12.5px;font-weight:600;text-decoration:none;border:1px solid #334155;border-radius:6px;padding:5px 10px;white-space:nowrap;} .logout:hover{color:#fff;border-color:#64748b;}
   .hero-in>div:nth-child(2){display:flex;align-items:baseline;gap:14px;min-width:0;}
   h1{font-size:15px;font-weight:650;margin:0;letter-spacing:-.01em;white-space:nowrap;}
   .hero p{margin:0;color:#94a3b8;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
@@ -158,14 +162,18 @@
     <h1>CRM · Vérification &amp; envoi</h1>
     <p>Contrôle des sociétés, contacts, emails et téléphones, puis envoi des messages.</p>
   </div>
-  <a class="logout hidden" id="logout" href="/logout">Déconnexion</a>
+  <div class="topnav"><span class="who hidden" id="who"></span>
+  <a class="logout hidden" id="setup" href="/setup" style="background:#1d4ed8;border-color:#1d4ed8;color:#fff">Créer le compte administrateur</a>
+  <a class="logout hidden" id="settings" href="/admin">Réglages</a>
+  <a class="logout hidden" id="mypw" href="/password">Mot de passe</a>
+  <a class="logout hidden" id="logout" href="/logout">Déconnexion</a></div>
 </div></div>
 
 <div class="wrap">
   <div class="warnbox hidden" id="offline" style="margin:20px 0 0">Cette page est un simple aperçu du fichier : la vérification et l'envoi ne peuvent pas fonctionner ici. Ouvre le CRM à l'adresse <a href="http://localhost:3000">http://localhost:3000</a> (ou double-clique sur « Lancer CRM.command »).</div>
   <section class="card" id="prosCard">
     <h2><span class="step">0</span>Trouver des prospects RSSI<span class="count hidden" id="pCount"></span></h2>
-    <div class="seg" id="pMode"><button data-p="registre" class="on">Par secteur et chiffre d'affaires</button><button data-p="recrute">Entreprises qui recrutent en alternance (LinkedIn)</button></div>
+    <div class="seg adm" id="pMode"><button data-p="registre" class="on">Par secteur et chiffre d'affaires</button><button data-p="recrute">Entreprises qui recrutent en alternance (LinkedIn)</button></div>
     <div class="pgrid">
       <label>Secteur<select id="pSector"></select></label>
       <label>Région<select id="pRegion"><option value="">Toute la France</option></select></label>
@@ -173,30 +181,30 @@
       <label>Autour de la ville <small>facultatif</small><span class="near"><input id="pCity" list="pCities" placeholder="ex. Lyon, Lille 59000" autocomplete="off"><select id="pRadius" aria-label="Rayon"><option value="5">5 km</option><option value="10">10 km</option><option value="20" selected>20 km</option><option value="30">30 km</option><option value="50">50 km</option></select></span><datalist id="pCities"></datalist></label>
       <label>Taille minimum<select id="pSize"><option value="">Toutes tailles</option><option value="20">20 salariés et plus</option><option value="50">50 salariés et plus</option><option value="250" selected>250 salariés et plus</option><option value="1000">1 000 salariés et plus</option></select></label>
       <label>Chiffre d'affaires minimum<select id="pCa"><option value="0">Peu importe</option><option value="2000000">2 M€</option><option value="10000000" selected>10 M€</option><option value="50000000">50 M€</option><option value="250000000">250 M€</option><option value="1000000000">1 Md€</option></select></label>
-      <label>Métier recherché <small>remplit les mots-clés</small><select id="pMetier"><option value="">Mots-clés libres</option></select></label>
-      <label>Mots-clés des offres d'alternance <small>séparés par des virgules</small><input id="pKw" value="cybersécurité, sécurité informatique, réseaux"></label>
+      <label class="adm">Métier recherché <small>remplit les mots-clés</small><select id="pMetier"><option value="">Mots-clés libres</option></select></label>
+      <label class="adm">Mots-clés des offres d'alternance <small>séparés par des virgules</small><input id="pKw" value="cybersécurité, sécurité informatique, réseaux"></label>
       <label id="pQBox">Nom ou mot-clé <small>facultatif</small><input id="pQ" placeholder="ex. assurance, Thales…"></label>
     </div>
-    <div class="keys hidden" id="pFiche"></div>
+    <div class="keys hidden adm" id="pFiche"></div>
     <div class="row"><button class="btn" id="pSearch">Rechercher</button><span class="muted" id="pStatus"></span></div>
-    <div class="keys hidden" id="pKeys"></div>
+    <div class="keys hidden adm" id="pKeys"></div>
     <div class="ptool hidden" id="pTools">
       <label class="check"><input type="checkbox" id="pAll"> Tout sélectionner</label>
       <label class="check"><input type="checkbox" id="pHide" checked> Masquer les sociétés à écarter</label>
       <select id="pInd" style="width:auto" title="Filtrer les résultats par industrie"></select>
       <select id="pSort" style="width:auto"><option value="score">Trier par score</option><option value="ca">Trier par chiffre d'affaires</option><option value="growth">Trier par croissance</option><option value="eff">Trier par effectif</option><option value="name">Trier par nom</option></select>
       <span style="flex:1"></span>
-      <button class="btn ghost" id="pJobsAll" title="Cherche les offres d'alternance de chaque société sélectionnée sur les sites d'emploi (2 recherches web par société)">Scanner les offres</button>
+      <button class="btn ghost adm" id="pJobsAll" title="Cherche les offres d'alternance de chaque société sélectionnée sur les sites d'emploi (2 recherches web par société)">Scanner les offres</button>
       <button class="btn ghost" id="pProjAll" title="Cherche les projets (rachats, fusions, nouveaux sites) et les certifications de chaque société sélectionnée (2 recherches web par société)">Projets et certifications</button>
       <button class="btn ghost" id="pFind">Trouver les RSSI</button>
       <button class="btn ghost" id="pExport">Exporter</button>
-      <button class="btn" id="pAdd">Ajouter au CRM</button>
+      <button class="btn adm" id="pAdd">Ajouter au CRM</button>
     </div>
     <div id="pList"></div>
     <div class="row hidden" id="pMoreRow"><button class="btn ghost" id="pMore">Charger plus de résultats</button></div>
   </section>
 
-  <section class="card">
+  <section class="card adm">
     <h2><span class="step">1</span>Importer tes contacts</h2>
     <input type="file" id="file" accept=".csv,.txt,.tsv" class="hidden">
     <div class="drop" id="drop" role="button" tabindex="0">
@@ -223,7 +231,7 @@
     </details>
   </section>
 
-  <section class="card hidden" id="todoCard">
+  <section class="card hidden adm" id="todoCard">
     <h2><span class="step">2</span>Vérifier<span class="count" id="todoCount"></span></h2>
     <div class="toolbar">
       <button class="btn" id="verify">Vérifier tout</button>
@@ -237,7 +245,7 @@
     <div id="todo"></div>
   </section>
 
-  <section class="card hidden" id="sendCard">
+  <section class="card hidden adm" id="sendCard">
     <h2><span class="step">3</span>Envoyer un message</h2>
     <div class="seg" id="mode"><button data-m="one" class="on">Un contact</button><button data-m="auto">Envoi automatique</button></div>
     <div id="oneBox">
@@ -263,13 +271,13 @@
     <div class="row"><button class="btn" id="send">Envoyer</button><button class="btn hidden" id="autoStart">Lancer l'envoi automatique</button><button class="btn ghost hidden" id="autoStop">Arrêter</button><span id="sendMsg" class="muted"></span><span class="counter" id="counter"></span></div>
   </section>
 
-  <section class="card hidden" id="logCard">
+  <section class="card hidden adm" id="logCard">
     <h2><span class="step">4</span>Suivi des envois<span class="count" id="logCount"></span></h2>
     <div class="tablewrap"><table id="log"><thead><tr><th>Heure</th><th>Destinataire</th><th>Objet</th><th>Statut</th><th>Détail</th><th></th></tr></thead><tbody></tbody></table></div>
     <div class="row"><button class="btn ghost small" id="logClear">Effacer le suivi</button><span class="hint" style="margin:0">Quelqu'un répond STOP ? Clique sur « Désinscrire » sur sa ligne : plus aucun envoi ne partira vers cette adresse.</span></div>
   </section>
 
-  <section class="card hidden" id="pipeCard">
+  <section class="card hidden adm" id="pipeCard">
     <h2><span class="step">5</span>Pipeline et relances<span class="count" id="pipeCount"></span></h2>
     <div class="autoinfo" id="pipeDue"></div>
     <div id="pipeProg" class="hidden"><div class="progress"><i id="pipeBar"></i></div></div>
@@ -749,7 +757,9 @@ function fillVars(t,x){
     .replace(/( ?)\{\s*pr[ée]nom\s*\}/gi,(m,sp)=>pre?sp+pre:"").replace(/( ?)\{\s*nom\s*\}/gi,(m,sp)=>nom?sp+nom:"")
     .replace(/\{\s*poste\s*\}/gi,(x&&x.title)||"responsable de la sécurité des systèmes d'information");
 }
-async function loadConfig(){try{CONFIG=await (await fetch("/api/config")).json();}catch{CONFIG={};}$("logout").classList.toggle("hidden",!CONFIG.auth);renderAuto();}
+async function loadConfig(){try{CONFIG=await (await fetch("/api/config")).json();}catch{CONFIG={};}$("logout").classList.toggle("hidden",!CONFIG.auth);renderAuto();
+  try{const me=await (await fetch("/api/me")).json();$("who").textContent=me.name||me.user||"";$("who").classList.toggle("hidden",!(me.user||me.name));$("settings").classList.toggle("hidden",!me.admin||!!me.open);$("mypw").classList.toggle("hidden",!me.canChangePassword);$("setup").classList.toggle("hidden",!me.setup);
+    if(me.role==="user"){document.body.classList.add("limited");PMODE="registre";[...$("pMode").children].forEach(x=>x.classList.toggle("on",x.dataset.p==="registre"));$("pQBox").classList.remove("hidden");$("pKeys").classList.add("hidden");}}catch{}}
 // Contacts à qui l'envoi automatique écrira : vérifiés, email valide, société ni fermée ni introuvable, pas déjà contactés.
 function autoPlan(){
   const sent=new Set(LOG.filter(l=>l.ok).map(l=>l.to).concat((PIPE.contacts||[]).map(c=>c.email))),seen=new Set(),inc=$("incWarn").checked;
@@ -1018,7 +1028,7 @@ function pMore(p){
   b.push(`<div class="blk"><h4>Projets : fusions, rachats, agrandissements</h4><div>${projBlock(p)}</div></div>`);
   b.push(`<div class="blk"><h4>Conformité et certifications</h4><div>${confBlock(p)}</div></div>`);
   const jl=p.jobLinks||{};
-  b.push(`<div class="blk"><h4>Recrutement en alternance</h4><div>${p.offers&&p.offers.length?p.offers.map(o=>{const mt=metierOf(o.title);return `<span class="offer"><a href="${esc(o.url)}" target="_blank" rel="noopener noreferrer">${esc(o.title)}</a>${mt?" "+B("b-ok",esc(mt)):""}<br><span class="k">${esc([o.source||"France Travail",o.contrat,o.place,frD(o.date)].filter(Boolean).join(" · "))}</span></span>`;}).join("")
+  b.push(`<div class="blk adm"><h4>Recrutement en alternance</h4><div>${p.offers&&p.offers.length?p.offers.map(o=>{const mt=metierOf(o.title);return `<span class="offer"><a href="${esc(o.url)}" target="_blank" rel="noopener noreferrer">${esc(o.title)}</a>${mt?" "+B("b-ok",esc(mt)):""}<br><span class="k">${esc([o.source||"France Travail",o.contrat,o.place,frD(o.date)].filter(Boolean).join(" · "))}</span></span>`;}).join("")
     :p.offers?'<span class="k">Aucune offre trouvée pour tes mots-clés.</span>':""}
     ${jobsBlock(p)}
     <span class="k">Rechercher soi-même :</span><div class="links">${lk(jl.francetravail||"#","France Travail")}${lk(jl.indeed||"#","Indeed")}${lk(jl.wttj||"#","Welcome to the Jungle")}${lk(jl.linkedin||"#","LinkedIn Jobs")}</div></div></div>`);
