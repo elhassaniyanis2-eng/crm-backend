@@ -110,6 +110,7 @@
   .autoinfo .n{font-size:22px;font-weight:700;color:var(--ink);font-variant-numeric:tabular-nums;} .autoinfo ul{margin:6px 0 0;padding-left:18px;color:var(--muted);font-size:12.5px;}
   .check{display:flex;gap:8px;align-items:center;font-size:13.5px;margin:0 0 12px;cursor:pointer;} .check input{width:auto;accent-color:var(--brand);}
   .warnbox{border-radius:8px;padding:10px 14px;background:var(--warn-bg);border:1px solid var(--warn-line);color:var(--warn);font-size:13px;font-weight:600;margin-bottom:12px;}
+  .hhbox{margin:0 0 12px;border:1px solid var(--line);border-radius:10px;padding:8px 14px;}.hhbox summary{cursor:pointer;font-weight:600;font-size:14px;}
   .preview{border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:0 0 12px 132px;font-size:13px;background:var(--soft);white-space:pre-wrap;}
   .preview .k{color:var(--muted);font-size:11px;font-weight:650;text-transform:uppercase;letter-spacing:.05em;display:block;margin-bottom:4px;white-space:normal;}
   @media(max-width:600px){.preview{margin-left:0;}}
@@ -266,7 +267,18 @@
     <div class="maprow"><label>Objet</label><input id="subject" placeholder="Objet du message"></div>
     <div class="maprow" style="align-items:start"><label>Message</label><textarea id="body" style="font-family:inherit;font-size:14px;min-height:150px" placeholder="Ton message…"></textarea></div>
     <div class="preview hidden" id="autoPreview"></div>
-    <p class="hint">Ton identité et la mention de désinscription sont ajoutées automatiquement en bas du message. Variables remplacées pour chaque contact : <code>{prenom}</code> <code>{nom}</code> <code>{poste}</code> <code>{entreprise}</code>. <button class="btn ghost small" id="tpl" type="button">Modèle : invitation alternance RSSI</button></p>
+    <p class="hint">Ton identité et la mention de désinscription sont ajoutées automatiquement en bas du message. Variables remplacées pour chaque contact : <code>{prenom}</code> <code>{nom}</code> <code>{poste}</code> <code>{entreprise}</code>. <button class="btn ghost small" id="tpl" type="button">Modèle : invitation alternance RSSI</button> <button class="btn ghost small" id="tplHH" type="button">Modèle : invitation Hack &amp; Hook (mai 2027)</button></p>
+    <details class="hhbox" id="hhBox">
+      <summary>Invitation Hack &amp; Hook : détails de l'événement</summary>
+      <p class="hint">Le message s'adapte à chaque contact : famille de poste (RSSI, SOC, DSI, infrastructures, conformité, développement, RH, finance, direction), secteur de l'entreprise, NIS2 et DORA quand elle y est soumise (niveau « obligatoire »), rapprochement récent repéré au BODACC. Variables : <code>{salutation}</code> <code>{hh_objet}</code> <code>{hh_accroche}</code> <code>{hh_evenement}</code> <code>{hh_interet}</code> <code>{hh_appel}</code> <code>{hh_signature}</code> <code>{industrie}</code>. Ces réglages restent dans ce navigateur.</p>
+      <div class="maprow"><label>Organisateur</label><input id="hhOrg"></div>
+      <div class="maprow"><label>Date(s)</label><input id="hhDates" placeholder="ex. 20 mai 2027 ou 20 et 21 mai 2027"></div>
+      <div class="maprow"><label>Lieu</label><input id="hhLieu" placeholder="ex. Paris, Station F"></div>
+      <div class="maprow"><label>Inscription</label><input id="hhLien" placeholder="lien du programme et de l'inscription (facultatif)"></div>
+      <div class="maprow" style="align-items:start"><label>Présentation</label><textarea id="hhDesc" style="font-family:inherit;font-size:14px;min-height:60px"></textarea></div>
+      <div class="maprow" style="align-items:start"><label>Signature</label><textarea id="hhSig" style="font-family:inherit;font-size:14px;min-height:60px"></textarea></div>
+      <p class="hint" id="hhMissing"></p>
+    </details>
     <div id="autoProg" class="hidden"><div class="progress"><i id="autoBar"></i></div></div>
     <div class="row"><button class="btn" id="send">Envoyer</button><button class="btn hidden" id="autoStart">Lancer l'envoi automatique</button><button class="btn ghost hidden" id="autoStop">Arrêter</button><span id="sendMsg" class="muted"></span><span class="counter" id="counter"></span></div>
   </section>
@@ -303,6 +315,7 @@
 </div>
 <div id="toasts"></div>
 
+<script src="/invitation.js"></script>
 <script>
 const $=id=>document.getElementById(id);
 let HEADERS=[],DATA=[],ROWS=[];
@@ -674,7 +687,7 @@ function showRecap(){
   const closed=x.co&&x.co.status==="fermée";
   box.innerHTML=tags(x)+(closed?" <b style=\"color:var(--bad)\">Cette société est fermée.</b>":!x.done?" Contact pas encore vérifié.":"");
 }
-$("to").onchange=showRecap;
+$("to").onchange=()=>{showRecap();renderAuto();};
 // Brouillon gardé dans ce navigateur (pratique en cas de rechargement)
 try{$("subject").value=localStorage.getItem("crm_objet")||"";$("body").value=localStorage.getItem("crm_message")||"";}catch{}
 function draft(){try{localStorage.setItem("crm_objet",$("subject").value);localStorage.setItem("crm_message",$("body").value);}catch{}
@@ -721,6 +734,8 @@ function checkForm(){
   const subject=$("subject").value.trim(),text=$("body").value;
   if(!subject){$("sendMsg").textContent="Ajoute un objet.";$("subject").focus();return null;}
   if(!text.trim()){$("sendMsg").textContent="Écris ton message.";$("body").focus();return null;}
+  const hhMiss=window.HH&&/\{\s*hh_/i.test(subject+text)?HH.missing():[];
+  if(hhMiss.length&&!confirm("Invitation Hack & Hook : complète d'abord les détails de l'événement ("+hhMiss.join(", ")+").\n\nEnvoyer quand même ?")){$("hhBox").open=true;return null;}
   if(/\[[^\]\n]{2,}\]/.test(subject+" "+text)&&!confirm("Le message contient encore des passages entre crochets à compléter, par exemple « "+(subject+" "+text).match(/\[[^\]\n]{2,}\]/)[0]+" ».\n\nEnvoyer quand même ?"))return null;
   return {subject,text};
 }
@@ -753,6 +768,7 @@ let MODE="one",AUTO=false,AUTO_STOP=false,CONFIG={};var PIPE=PIPE||{contacts:[],
 function fillVars(t,x){
   const parts=String((x&&(x.person||(x.co&&x.co.contact&&x.co.contact.role&&x.co.contact.name)))||"").trim().split(/\s+/).filter(Boolean);
   const pre=parts[0]||"",nom=parts.slice(1).join(" ");
+  if(window.HH&&/\{\s*(hh_\w+|salutation|industrie)\s*\}/i.test(t)){const v=HH.vars(x,parts.join(" "));t=t.replace(/\{\s*(hh_\w+|salutation|industrie)\s*\}/gi,(m,k)=>v[k.toLowerCase()]??m);}
   return t.replace(/\{\s*entreprise\s*\}/gi,(x&&x.company)||"votre société")
     .replace(/( ?)\{\s*pr[ée]nom\s*\}/gi,(m,sp)=>pre?sp+pre:"").replace(/( ?)\{\s*nom\s*\}/gi,(m,sp)=>nom?sp+nom:"")
     .replace(/\{\s*poste\s*\}/gi,(x&&x.title)||"responsable de la sécurité des systèmes d'information");
@@ -776,18 +792,27 @@ function autoPlan(){
   });
   return p;
 }
+// Aperçu de la bannière HETIC ajoutée en bas de chaque email (réglages BANNER et BANNER_URL côté serveur).
+function bannerPrev(){const b=CONFIG.banner;if(!b||!b.on)return "";
+  return `<img src="/hetic-banner.png" width="600" alt="Bannière HETIC" style="display:block;width:100%;max-width:600px;height:auto;margin-top:16px">`;}
 function renderAuto(){
   const auto=MODE==="auto";
   [...$("mode").children].forEach(b=>b.classList.toggle("on",b.dataset.m===MODE));
   $("oneBox").classList.toggle("hidden",auto);$("autoBox").classList.toggle("hidden",!auto);
   $("send").classList.toggle("hidden",auto);$("autoStart").classList.toggle("hidden",!auto||AUTO);$("autoStop").classList.toggle("hidden",!AUTO);
   $("autoPreview").classList.toggle("hidden",!auto);
-  if(!auto)return;
+  if(!auto){const x=ROWS.find(r=>r.rawEmail&&r.rawEmail===$("to").value);
+    $("autoPreview").innerHTML=x&&($("subject").value||$("body").value)?`<span class="k">Aperçu — à ${esc(x.rawEmail)}</span><b>${esc(fillVars($("subject").value,x))}</b>\n\n${esc(fillVars($("body").value,x))}${bannerPrev()}`:"";
+    $("autoPreview").classList.toggle("hidden",!$("autoPreview").innerHTML);return;}
   const p=autoPlan(),n=p.go.length,pl=(k,w)=>k+" "+w+(k>1?"s":"");
   const skipped=[p.already&&pl(p.already,"contact")+" déjà contacté"+(p.already>1?"s":""),p.unverified&&pl(p.unverified,"contact")+" pas encore vérifié"+(p.unverified>1?"s":"")+" — lance la vérification à l'étape 2",
     p.problem&&pl(p.problem,"contact")+" avec un problème (email invalide, société fermée ou introuvable)",p.warn&&pl(p.warn,"contact")+" « à contrôler » (coche la case ci-dessous pour les inclure)",p.noMail&&pl(p.noMail,"contact")+" sans email"].filter(Boolean);
   const mins=Math.ceil(n*(+$("delay").value)/60);
   $("autoInfo").innerHTML=`<span class="n">${n}</span> message${n>1?"s":""} à envoyer${n>1?" — environ "+mins+" min":""}`+(skipped.length?`<ul>${skipped.map(t=>"<li>Ignoré : "+esc(t)+"</li>").join("")}</ul>`:"");
+  if(n>1&&/\{\s*hh_/i.test($("subject").value+$("body").value)){ // invitation Hack & Hook : diversité des messages du lot
+    const seen=new Map();p.go.forEach(x=>{const parts=String(x.person||"").trim().split(/\s+/).filter(Boolean);let t=fillVars($("subject").value+"\n"+$("body").value,x);[x.company,...parts].filter(Boolean).forEach(k=>t=t.split(k).join("#"));seen.set(t,(seen.get(t)||0)+1);});
+    const same=Math.max(...seen.values());
+    $("autoInfo").innerHTML+=`<ul><li>Invitation Hack &amp; Hook : chaque message est différent (nom, poste, entreprise) · ${seen.size} formulation${seen.size>1?"s":""} distincte${seen.size>1?"s":""} sur ${n}${same>1?", au plus "+same+" messages avec la même tournure":""}.</li></ul>`;}
   const w=[];
   if(CONFIG.smtpReady===false)w.push("L'envoi n'est pas configuré (mot de passe manquant dans .env).");
   if(CONFIG.identityOk===false)w.push("Ton identité d'expéditeur est encore celle d'exemple : remplace SENDER_IDENTITY dans .env, puis relance l'outil.");
@@ -795,7 +820,7 @@ function renderAuto(){
   $("autoStart").disabled=!n||w.length>0;
   $("autoStart").textContent=n?"Lancer l'envoi automatique ("+n+")":"Aucun contact à qui écrire";
   const x=p.go[0];
-  $("autoPreview").innerHTML=x&&($("subject").value||$("body").value)?`<span class="k">Aperçu du 1er message — à ${esc(x.rawEmail)}</span><b>${esc(fillVars($("subject").value,x))}</b>\n\n${esc(fillVars($("body").value,x))}`:"";
+  $("autoPreview").innerHTML=x&&($("subject").value||$("body").value)?`<span class="k">Aperçu du 1er message — à ${esc(x.rawEmail)}</span><b>${esc(fillVars($("subject").value,x))}</b>\n\n${esc(fillVars($("body").value,x))}${bannerPrev()}`:"";
   $("autoPreview").classList.toggle("hidden",!$("autoPreview").innerHTML);
 }
 $("mode").onclick=e=>{const b=e.target.closest("[data-m]");if(!b||AUTO)return;MODE=b.dataset.m;$("sendMsg").textContent="";if(MODE==="auto")loadConfig();renderAuto();};
@@ -929,7 +954,7 @@ function projBlock(p){
   h+=(j.news||[]).length?j.news.map(n=>`<span class="offer"><a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">${esc(n.title)}</a> ${n.types.map(t=>B(n.inTitle?"b-ok":"b-wait",esc(t.label))).join(" ")}<br><span class="k">${esc([n.site,n.year].filter(Boolean).join(" · "))}</span></span>`).join(""):'<span class="k">Aucun projet trouvé dans l\'actualité récente.</span>';
   return h+`<div class="links"><button class="btn ghost small" data-act="proj">Relancer</button></div></div>`;
 }
-const LVL={oblig:["b-bad","Concernée"],probable:["b-warn","Probable"],possible:["b-wait","Possible"],indirect:["b-wait","Indirect"]};
+const LVL={oblig:["b-bad","Obligatoire"],probable:["b-warn","Concernée"],possible:["b-wait","Sous conditions"],indirect:["b-wait","Indirect"]};
 function confBlock(p){
   const c=p.compliance||[];
   let h=c.length?c.map(x=>`<span class="conf">${B(LVL[x.level][0],LVL[x.level][1])} <b>${esc(x.label)}</b><span class="k">${esc(x.why)}${x.more?" — "+esc(x.more):""}</span></span>`).join(""):'<span class="k">Aucune réglementation cyber sectorielle repérée pour cette activité (le RGPD s\'applique à toutes).</span>';
@@ -980,7 +1005,7 @@ function pScore(p){
   if(nAlt)add(nAlt>=3?25:20,nAlt+" offre"+(nAlt>1?"s":"")+" d'alternance publiée"+(nAlt>1?"s":"")+(p.jobs&&p.jobs.alternance?" (sites d'emploi"+(p.offers&&p.offers.length?" + France Travail":"")+")":""));
   else if(p.jobs&&p.jobs.offers&&p.jobs.offers.length)add(8,p.jobs.offers.length+" offre"+(p.jobs.offers.length>1?"s":"")+" (stage ou emploi) en ligne : la société recrute");
   const lv=id=>((p.compliance||[]).find(x=>x.id===id)||{}).level;
-  if(lv("nis2")==="oblig")add(10,"NIS2 : entité essentielle probable (obligations de cybersécurité)");else if(lv("nis2")==="probable")add(8,"NIS2 : entité importante probable");else if(!p.compliance&&p.nis2)add(10,"Secteur concerné par la directive NIS2");
+  if(lv("nis2")==="oblig")add(10,"NIS2 : entité essentielle (obligations de cybersécurité)");else if(lv("nis2")==="probable")add(8,"NIS2 : entité importante");else if(!p.compliance&&p.nis2)add(10,"Secteur concerné par la directive NIS2");
   const selM=metierBy($("pMetier").value);
   if(selM){const lb=selM.label.replace(/ \(.*\)$/,"").split(",")[0],n=(p.offers||[]).concat((p.jobs&&p.jobs.offers)||[]).filter(o=>metierOf(o.title)===lb).length;if(n)add(5,n+" offre"+(n>1?"s":"")+" pour le métier recherché ("+lb+")");}
   if(lv("dora")==="oblig")add(5,"Soumise à DORA (résilience numérique du secteur financier)");
@@ -1214,6 +1239,7 @@ $("pAdd").onclick=()=>{
     if(have.has(key)){dup++;return;}have.add(key);
     if(!c)noMail++;
     const x={i:0,email:null,phone:null,co:null,done:false,rawSiren:p.siren,hint:p.city,rawEmail:c?c.email:"",rawPhone:"",person:c?c.name:"",title:c?c.position:"",company:niceName(p.name),
+      ctx:{industry:p.industry||"",regs:(p.compliance||[]).filter(r=>r.level==="oblig").map(r=>r.label),deal:(recentEv(p).find(e=>e.type==="fusion"||e.type==="rachat")||{}).type||null},
       source:"Prospection : annuaire des entreprises"+(p.offers&&p.offers.length?" + offres France Travail":"")+(c?" · contact : "+c.source:""),pros:true};
     EXTRA.push(x);x.i=ROWS.length;ROWS.push(x);added++;
   });
@@ -1236,6 +1262,18 @@ $("tpl").onclick=()=>{
   $("subject").value="Alternance en cybersécurité : des profils pour l'équipe sécurité de {entreprise}";
   $("body").value="Bonjour {prenom},\n\nEn tant que {poste} chez {entreprise}, vous connaissez la difficulté à recruter des profils qualifiés en cybersécurité.\n\n[Nom de l'école ou de la structure] forme des étudiants en cybersécurité ([niveau, ex. bac+3 à bac+5]) qui recherchent une alternance à partir de [mois et année] : SOC, gestion des vulnérabilités, gouvernance et conformité (ISO 27001, NIS2), sécurité des réseaux.\n\nJe souhaiterais vous inviter à [rencontrer nos candidats lors de notre job dating du JJ/MM / échanger 15 minutes sur vos besoins], pour vous présenter des profils adaptés à votre équipe.\n\nSeriez-vous disponible pour en parler dans les prochains jours ?\n\nBien cordialement,\n[Prénom Nom]\n[Fonction] — [Téléphone]";
   draft();renderAuto();$("body").focus();toast("Modèle chargé : complète les passages entre crochets avant d'envoyer.","ok");
+};
+// Modèle d'invitation Hack & Hook : message construit pour chaque contact (voir invitation.js).
+const HHF={hhOrg:"org",hhDates:"dates",hhLieu:"lieu",hhLien:"lien",hhDesc:"desc",hhSig:"signature"};
+function hhLoad(){const c=HH.config();Object.entries(HHF).forEach(([id,k])=>$(id).value=c[k]);hhMissing();}
+function hhMissing(){const m=HH.missing();$("hhMissing").textContent=m.length?"À compléter avant l'envoi : "+m.join(", ")+".":"Détails de l'événement complets.";}
+Object.keys(HHF).forEach(id=>$(id).addEventListener("input",()=>{const c={};Object.entries(HHF).forEach(([i,k])=>c[k]=$(i).value);HH.save(c);hhMissing();renderAuto();}));
+hhLoad();
+$("tplHH").onclick=()=>{
+  if(($("subject").value||$("body").value)&&!confirm("Remplacer l'objet et le message actuels par l'invitation Hack & Hook ?"))return;
+  $("subject").value=HH.TEMPLATE.subject;$("body").value=HH.TEMPLATE.body;
+  draft();renderAuto();$("hhBox").open=true;
+  const m=HH.missing();toast(m.length?"Modèle chargé : complète les détails de l'événement ("+m.join(", ")+"). L'aperçu montre le message de chaque contact.":"Modèle chargé : l'aperçu montre le message adapté à chaque contact.","ok");
 };
 pInit();
 

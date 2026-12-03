@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { parsePhoneNumberFromString } from 'libphonenumber-js/max';
-import { registerProspection, SECTORS } from './prospection.js';
+import { registerProspection, SECTORS, industryOf, compliance } from './prospection.js';
 import { registerPipeline } from './pipeline.js';
 import { registerAuth } from './users.js'; // version complète : distingue mobile et fixe
 
@@ -295,6 +295,7 @@ async function enrich(out, item, pick, sure) {
   }
   let leaders = (pick.dirigeants || []).filter(d => d.type_dirigeant === 'personne physique' && d.nom).map(d => ({ nom: d.nom, prenoms: d.prenoms || '', role: d.qualite || '' }));
   out.extra.effectif = EFFECTIF[pick.tranche_effectif_salarie] || '';
+  if (sure && pick) { out.naf = pick.activite_principale || ''; out.industry = industryOf(out.naf); out.compliance = compliance({ naf: out.naf, effCode: pick.tranche_effectif_salarie, ca: pick.finances ? Object.values(pick.finances).at(-1)?.ca : 0 }); } // personnalisation des invitations
   const pp = await pappers(out.siren);
   if (pp) {
     out.extra.pappers = pp.error || 'contrôlé sur Pappers';
@@ -500,6 +501,7 @@ app.get('/api/config', (req, res) => {
     webReady: pros.webReady(),
     webProvider: pros.webProvider(),
     smtpProbe: String(process.env.SMTP_PROBE).toLowerCase() === 'true',
+    banner: banner(),
     maxPerMin: Number(process.env.SEND_MAX_PER_MIN || 20),
     unsubscribed: unsubscribed().size,
   });
@@ -526,7 +528,7 @@ async function deliver({ to, subject, text, inReplyTo, references }) {
   const headers = { 'List-Unsubscribe': '<mailto:' + (process.env.SMTP_USER || '') + '?subject=STOP>' };
   try {
     const info = await getTransport().sendMail({
-      from: process.env.SMTP_FROM || process.env.SMTP_USER, to, subject, text: text + foot, headers,
+      from: process.env.SMTP_FROM || process.env.SMTP_USER, to, subject, ...mailParts(text, foot), headers,
       ...(inReplyTo ? { inReplyTo, references: (references && references.length ? references : [inReplyTo]).slice(-10) } : {}), // relance : même fil de discussion
     });
     return { ok: true, id: info.messageId };
@@ -541,12 +543,38 @@ async function deliver({ to, subject, text, inReplyTo, references }) {
   }
 }
 
+/* ---------- Bannière HETIC en bas de chaque email (version HTML ; la version texte reste jointe) ----------
+   Une seule image (public/hetic-banner.png, jointe à l'email) : les messageries en mode sombre recolorent les fonds
+   et les textes, jamais les images. Pour changer le texte : scripts/banniere.sh "Nouveau texte".
+   Réglages facultatifs (.env) : BANNER=off pour la retirer, BANNER_URL (lien sur la bannière). */
+const BANNER_IMG = (() => { try { return fs.readFileSync('public/hetic-banner.png'); } catch { return null; } })();
+const banner = () => {
+  const on = !!BANNER_IMG && String(process.env.BANNER || '').toLowerCase() !== 'off';
+  return { on, url: on ? (process.env.BANNER_URL || '').trim() : '' };
+};
+function bannerHtml({ url }, src) {
+  const img = `<img src="${src}" width="600" alt="HETIC · Hack &amp; Hook · Mai 2027" style="display:block;width:100%;max-width:600px;height:auto;border:0;outline:none;text-decoration:none">`;
+  return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:600px;margin-top:24px"><tr><td>${url ? `<a href="${esc(url)}">${img}</a>` : img}</td></tr></table>`;
+}
+// Texte → HTML : liens cliquables, retours à la ligne gardés, bannière, puis mentions légales en petit.
+function mailParts(text, foot) {
+  const b = banner();
+  if (!b.on) return { text: text + (foot || '') };
+  const html = t => esc(t).replace(/https?:\/\/[^\s<]+[^\s<.,;:!?)]/g, u => `<a href="${u}">${u}</a>`).replace(/\r?\n/g, '<br>');
+  return {
+    text: text + (foot || ''),
+    html: `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#222222">${html(text)}</div>${bannerHtml(b, 'cid:hetic-banner')}`
+      + (foot ? `<p style="font-family:Arial,Helvetica,sans-serif;font-size:11px;line-height:1.4;color:#888888;margin-top:12px">${html(foot.replace(/^\s*—\s*/, ''))}</p>` : ''),
+    attachments: [{ filename: 'hetic-banner.png', content: BANNER_IMG, cid: 'hetic-banner', contentType: 'image/png' }],
+  };
+}
+
 // Message de service (identifiants d'un utilisateur) : sans pied de page de prospection ni liste de désinscription.
 async function systemMail({ to, subject, text }) {
   if (!process.env.SMTP_HOST) return { ok: false, error: 'SMTP non configuré : les identifiants ne sont pas partis, transmets-les toi-même' };
   const pass = (process.env.SMTP_PASS || '').replace(/\s+/g, '');
   if (!pass || /^COLLE_ICI|^motdepasse/i.test(pass)) return { ok: false, error: "mot de passe d'envoi (SMTP_PASS) manquant : les identifiants ne sont pas partis" };
-  try { const info = await getTransport().sendMail({ from: process.env.SMTP_FROM || process.env.SMTP_USER, to, subject, text }); return { ok: true, id: info.messageId }; }
+  try { const info = await getTransport().sendMail({ from: process.env.SMTP_FROM || process.env.SMTP_USER, to, subject, ...mailParts(text, '') }); return { ok: true, id: info.messageId }; }
   catch (e) { if (['EAUTH', 'ECONNECTION', 'ETIMEDOUT', 'ESOCKET'].includes(e.code)) transporter = null; return { ok: false, error: 'envoi impossible : ' + (e.code === 'EAUTH' ? 'connexion refusée par le serveur mail' : e.message) }; }
 }
 

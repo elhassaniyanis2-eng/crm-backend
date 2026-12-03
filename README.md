@@ -120,13 +120,39 @@ Trouve des entreprises qualifiées puis le contact de leur RSSI, et les ajoute a
 - **Localisation** : filtres par région, départements ou « autour d'une ville » avec un rayon de 5 à 50 km (sociétés ayant un établissement dans la zone). Chaque fiche affiche le siège, l'établissement le plus proche avec la distance, et une carte (OpenStreetMap, sans clé).
 - **Chiffres clés et croissance** : comptes annuels sur 5 ans (ratios BCE / INPI, data.economie.gouv.fr, sans clé) — CA, résultat, EBE, marge, autonomie financière — et un indicateur de croissance (forte croissance, en croissance, stable, en recul). Informations clés : forme juridique, OPCO, Qualiopi, convention collective, index égalité.
 - **Projets : fusions, rachats, agrandissements** : annonces légales du BODACC sur 5 ans (sans clé) — fusions et absorptions (avec la société absorbée), rachats de fonds, nouveaux établissements, augmentations de capital, transferts de siège. Le bouton « Projets et certifications » ajoute l'actualité web (rachats, nouveaux sites, investissements, plans de recrutement ; 2 recherches par société, moteur configuré). Un projet de moins de 2 ans ajoute 5 points au score.
-- **Conformité et certifications** : réglementations cyber qui s'appliquent probablement à la société, déduites de son activité, de son effectif et de son CA — NIS2 (entité essentielle ou importante), DORA (secteur financier, ou indirect pour les prestataires informatiques), Cyber Resilience Act, HDS, PCI DSS, RGS, SecNumCloud, OIV. C'est indicatif : seule la société peut confirmer son statut. Certifications citées sur le web (ISO 27001, ISO 27701, ISO 22301, HDS, SecNumCloud, PASSI, PCI DSS, SOC 2, TISAX…), avec la source, et liens vers les listes officielles HDS, ANSSI et MonEspaceNIS2.
+- **Conformité et certifications** : réglementations et certifications cyber de la société (obligatoire, concernée, sous conditions, indirect), déduites de son activité, de son effectif et de son CA — NIS2 (entité essentielle ou importante), DORA (secteur financier, ou indirect pour les prestataires informatiques), Cyber Resilience Act, HDS, PCI DSS, RGS, SecNumCloud, OIV. C'est indicatif : seule la société peut confirmer son statut. Certifications citées sur le web (ISO 27001, ISO 27701, ISO 22301, HDS, SecNumCloud, PASSI, PCI DSS, SOC 2, TISAX…), avec la source, et liens vers les listes officielles HDS, ANSSI et MonEspaceNIS2.
 - **Scan des offres sur les sites d'emploi** : bouton « Scanner les offres » (par société ou pour la sélection). Cherche les offres d'alternance de la société sur LinkedIn, Indeed, Welcome to the Jungle, Hellowork, La Bonne Alternance, Apec, JobTeaser, Meteojob, Cadremploi, Glassdoor… via le moteur de recherche configuré (`TAVILY_API_KEY`, ou `SERPER_API_KEY` / `BRAVE_API_KEY` / `SEARXNG_URL`). Seuls les titres et extraits du moteur sont lus ; 2 recherches par société.
 - **Métier recherché** : référentiel de 31 métiers (cybersécurité, informatique, data, fonctions support, commerce, industrie et logistique, santé, hôtellerie, formation), dans `metiers.js`. Pour chacun : le top 10 des KPI et le top 10 des mots-clés des fiches de poste, ainsi que le code ROME. Choisir un métier remplit les mots-clés de recherche et affiche sa fiche ; les offres trouvées sont étiquetées par métier, et une offre du métier choisi ajoute 5 points au score. Le référentiel est établi à partir des référentiels publics (ROME, ANSSI, Cigref) : indicatif.
 - **Entreprises qui recrutent en alternance (LinkedIn)** : offres d'alternance publiées sur LinkedIn pour tes mots-clés et ta zone (ville ou région), trouvées par le moteur de recherche configuré (`TAVILY_API_KEY`…), puis contrôle de chaque employeur dans l'annuaire. LinkedIn n'ouvre pas ses offres par API ni par « Se connecter avec LinkedIn » : seuls les titres et extraits du moteur sont lus, aucune page LinkedIn n'est ouverte. Les offres France Travail s'ajoutent si `FT_CLIENT_ID` et `FT_CLIENT_SECRET` sont renseignés (facultatif).
 - **Contact RSSI** : avec `HUNTER_API_KEY` (hunter.io, 25 sociétés par mois en gratuit), l'outil liste les personnes publiées pour le domaine de la société et retient en priorité RSSI / CISO, sinon DSI. Sans clé : cherche le nom sur LinkedIn (liens fournis), saisis-le, l'outil construit l'email au format de la société (confirmé par le serveur mail si `SMTP_PROBE=true`).
 - **Score de qualification /100** : CA, effectif, offres d'alternance, secteur NIS2, croissance, rentabilité, contact identifié.
 - **Conformité** : la source de chaque contact est conservée (colonne `source` de l'export). Prospection B2B uniquement, message en rapport avec la fonction du destinataire, désinscription respectée.
+
+## Invitation Hack & Hook (mai 2027)
+
+À l'étape 3, le bouton **Modèle : invitation Hack & Hook** charge une invitation construite pour chaque contact
+(fichier `public/invitation.js`, sans service externe) :
+
+- **Poste** : 10 familles reconnues (RSSI/CISO, SOC et experts techniques, DSI/CTO, infrastructures, conformité/DPO,
+  développement, RH/recrutement, finance, direction, autre). Chaque famille a son objet, son accroche, son programme et sa conclusion.
+- **Entreprise** : nom, secteur (enjeu cyber propre au secteur), NIS2 et DORA quand elle y est soumise (niveau « obligatoire » seulement, cité sans « probablement »),
+  rapprochement récent repéré au BODACC. Ces informations viennent de la prospection, ou de la vérification de la société pour un import CSV.
+- **Variantes** : objet, présentation de l'événement, introduction, ordre du programme, conclusion et formule finale sont tirés indépendamment pour chaque contact. Sur 50 RSSI du même secteur, les 50 formulations sont toutes différentes ; en envoi automatique, le CRM affiche le nombre de formulations distinctes du lot.
+- **Au nom de l'école** : organisateur HETIC, message rédigé à la première personne du pluriel, signé « L'équipe HETIC » (modifiable).
+
+Renseigne les détails de l'événement dans « Invitation Hack & Hook : détails de l'événement » (organisateur, date, lieu,
+lien d'inscription, présentation, signature). L'aperçu montre le message exact de chaque contact, et l'envoi demande
+confirmation tant qu'un détail reste entre crochets.
+
+## Bannière HETIC
+
+Chaque email envoyé (premier contact, relances, identifiants) part en version HTML avec, après la signature, la bannière
+`public/hetic-banner.png` (logo HETIC et « Hack & Hook · Mai 2027 »), jointe à l'email : elle s'affiche sans charger
+d'image externe. C'est une seule image, pour que les messageries en mode sombre (Apple Mail, Outlook, Gmail) ne la
+recolorent pas. Les mentions légales suivent en petit, et la version texte reste jointe. L'aperçu du CRM montre la bannière.
+
+- Changer le texte : `scripts/banniere.sh "Nouveau texte"` (nécessite Google Chrome), puis redémarrer le CRM.
+- Réglages facultatifs dans `.env` : `BANNER_URL` (lien sur la bannière), `BANNER=off` (la retirer).
 
 ## Pipeline et relances (étape 5 de la page)
 

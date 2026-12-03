@@ -120,16 +120,18 @@ export function industryOf(naf) {
   const hit = cats.find(s => s.naf && s.naf.split(',').includes(naf) && !s.cyber) || cats.find(s => s.naf && s.naf.split(',').includes(naf)) || cats.find(s => s.section === sectionOf(naf));
   return hit ? hit.tag : '';
 }
-/* ----- Conformité : réglementations cyber qui s'appliquent probablement à la société -----
-   Déduit du code NAF, de l'effectif et du CA (indicatif : seule la société peut confirmer son statut). */
+/* ----- Conformité : réglementations et certifications cyber de la société -----
+   Déduites du code NAF, de l'effectif et du CA. Niveaux : oblig (obligatoire), probable (concernée), possible (sous conditions), indirect. */
 const NIS2_HIGH = /^(35|36|37|06\.[12]|19\.20|49\.[125]|50\.|51\.|52\.2|61\.|63\.11|62\.0[239]|64\.1|66\.1|86\.|72\.11|21\.|84\.)/; // annexe I (secteurs hautement critiques)
 const NIS2_OTHER = /^(53\.|38\.|20\.|10\.|11\.|46\.3|47\.11|32\.5|26\.|27\.|28\.|29\.|30\.|47\.91|72\.)/; // annexe II (autres secteurs critiques)
 export function compliance({ naf, effCode, ca }) {
   naf = String(naf || ''); const r = SIZE_RANK[effCode] ?? 0, big = r >= 9 || ca > 5e7, mid = r >= 7 || ca > 1e7, out = [];
   const add = (id, label, level, why, more) => out.push({ id, label, level, why, more: more || '' });
   // NIS2
-  if (NIS2_HIGH.test(naf) && (/^(61\.|63\.11|84\.)/.test(naf) || big)) add('nis2', 'NIS2', 'oblig', /^84\./.test(naf) ? 'Administration : entité concernée par NIS2 (selon le type de collectivité)' : 'Secteur hautement critique et grande taille : entité essentielle probable', 'Mesures de gestion des risques cyber, notification des incidents à l\'ANSSI, responsabilité de la direction.');
-  else if ((NIS2_HIGH.test(naf) || NIS2_OTHER.test(naf)) && mid) add('nis2', 'NIS2', 'probable', 'Secteur critique et 50 salariés ou 10 M€ de CA au moins : entité importante probable', 'Mesures de gestion des risques cyber et notification des incidents.');
+  if (/^84\./.test(naf)) add('nis2', 'NIS2', 'oblig', 'Administration : entité concernée par NIS2 (selon le type de collectivité)', 'Mesures de gestion des risques cyber, notification des incidents à l\'ANSSI, responsabilité de la direction.');
+  else if (/^(61\.|63\.11)/.test(naf) && !big) add('nis2', 'NIS2', 'probable', 'Télécoms ou hébergement : entité concernée par NIS2 (certains services, comme le DNS, le sont quelle que soit la taille)', 'Mesures de gestion des risques cyber et notification des incidents.');
+  else if (NIS2_HIGH.test(naf) && big) add('nis2', 'NIS2', 'oblig', 'Secteur hautement critique et grande taille : entité essentielle', 'Mesures de gestion des risques cyber, notification des incidents à l\'ANSSI, responsabilité de la direction.');
+  else if ((NIS2_HIGH.test(naf) || NIS2_OTHER.test(naf)) && mid) add('nis2', 'NIS2', 'probable', 'Secteur critique et 50 salariés ou 10 M€ de CA au moins : entité importante', 'Mesures de gestion des risques cyber et notification des incidents.');
   else if (NIS2_HIGH.test(naf) || NIS2_OTHER.test(naf)) add('nis2', 'NIS2', 'possible', 'Secteur couvert par NIS2, mais taille sous les seuils (sauf cas particuliers)');
   // DORA (secteur financier, applicable depuis le 17 janvier 2025)
   if (/^(64\.19|64\.92|64\.99|65\.|66\.11|66\.12|66\.19B|66\.30)/.test(naf)) add('dora', 'DORA', 'oblig', 'Entité financière (banque, assurance, entreprise d\'investissement, gestion d\'actifs, paiement)', 'Applicable depuis le 17 janvier 2025 : gestion du risque informatique, tests de résilience, registre des prestataires TIC, notification des incidents.');
@@ -146,7 +148,7 @@ export function compliance({ naf, effCode, ca }) {
   if (/^(84\.|85\.4)/.test(naf)) add('rgs', 'RGS et homologation de sécurité', 'oblig', 'Administration ou établissement public : homologation des systèmes d\'information');
   if (/^63\.11/.test(naf)) add('secnum', 'SecNumCloud', 'possible', 'Qualification ANSSI demandée pour héberger les données sensibles de l\'État et de certains opérateurs');
   // OIV (loi de programmation militaire) : liste confidentielle
-  if (big && r >= 11 && /^(35|36|06\.|19\.20|49\.[125]|50\.|51\.|61\.|64\.19|86\.10|84\.)/.test(naf)) add('oiv', 'OIV (LPM)', 'possible', 'Grand acteur d\'un secteur d\'importance vitale : peut être opérateur d\'importance vitale (liste confidentielle)');
+  if (big && r >= 11 && /^(35|36|06\.|19\.20|49\.[125]|50\.|51\.|61\.|64\.19|86\.10|84\.)/.test(naf)) add('oiv', 'OIV (LPM)', 'possible', 'Grand acteur d\'un secteur d\'importance vitale : statut d\'opérateur d\'importance vitale à confirmer (liste confidentielle)');
   return out;
 }
 
