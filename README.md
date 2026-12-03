@@ -64,6 +64,37 @@ Le dépôt contient `render.yaml` pour un hébergement sur [Render](https://rend
 
 À savoir : sans `CRM_PASSWORD` (ou un compte administrateur), l'outil hébergé refuse de démarrer. `render.yaml` est réglé sur l'offre payante « Starter » : pas de mise en veille, envoi d'emails possible (ports 465 et 587), et un disque de 1 Go qui conserve `desinscrits.txt`. Fais un envoi test vers ta propre adresse après la mise en ligne. Pour l'offre gratuite, remplace `plan: starter` par `plan: free` et supprime le bloc `disk` : le service se met alors en veille après 15 minutes, l'envoi d'emails est bloqué et la liste des désinscrits est effacée à chaque redémarrage.
 
+## Docker (avec l'API Tavily)
+
+Le dépôt contient un `Dockerfile` et un `docker-compose.yml`. Aucun secret n'est copié dans l'image : les clés sont lues dans `.env` au lancement.
+
+1. Installe [Docker Desktop](https://www.docker.com/products/docker-desktop/).
+2. Dans `.env`, renseigne au minimum :
+   - `TAVILY_API_KEY` : clé Tavily (app.tavily.com, 1 000 recherches gratuites par mois). Dans le conteneur, la connexion « tvly login » n'existe pas : la clé est obligatoire pour la recherche des RSSI, le scan des offres, les offres LinkedIn et les projets.
+   - `CRM_PASSWORD` (pour créer le premier administrateur depuis la page), ou `ADMIN_USER` et `ADMIN_PASSWORD`. Sans l'un des deux, le conteneur refuse de démarrer.
+   - les réglages `SMTP_*`, `SENDER_IDENTITY` et `UNSUBSCRIBE` pour l'envoi.
+3. Lance :
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+   Le CRM est sur http://localhost:3000. Les comptes, le pipeline, les désinscrits et les formats d'email sont gardés dans le volume `crm-data`.
+
+Commandes utiles : `docker compose logs -f` (journal), `docker compose down` (arrêt), `docker compose up -d --build` (mise à jour après une modification).
+
+**Exporter l'image** dans un fichier, pour l'installer sur une autre machine sans le code source :
+
+```bash
+docker build -t crm-verif-envoi:latest . && docker save crm-verif-envoi:latest | gzip > crm-verif-envoi.tar.gz
+```
+
+Sur l'autre machine : `docker load < crm-verif-envoi.tar.gz`, puis lance-la avec ton fichier `.env` :
+
+```bash
+docker run -d --name crm -p 3000:3000 --env-file .env -e DATA_DIR=/data -v crm-data:/data --restart unless-stopped crm-verif-envoi:latest
+```
+
 ## Ce que l'outil fait / ne fait pas
 
 - ✅ Vérifie le format + l'existence du serveur mail (MX), option sonde SMTP.

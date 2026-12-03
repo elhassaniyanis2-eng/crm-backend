@@ -1,0 +1,26 @@
+# Rien de secret ni de personnel dans l'image
+.env
+.env.*
+!.env.example
+*.csv
+*.txt
+pipeline.json*
+formats-email.json*
+users.json*
+desinscrits.txt
+
+# Inutile dans le conteneur
+.git
+.gitignore
+.claude
+node_modules
+bin
+.tunnel*
+.ngrok*
+lien-partage.txt
+*.command
+*.bat
+*.log
+.DS_Store
+render.yaml
+crm-verif-envoi*.tar*
