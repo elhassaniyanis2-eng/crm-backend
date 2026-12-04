@@ -6,6 +6,8 @@
 # Données de contacts et listes (restent sur l'ordinateur)
 *.csv
 *.txt
+pipeline.json*
+formats-email.json*
 !test-50-societes.csv
 
 # Outils de tunnel et fichiers de partage
@@ -19,3 +21,5 @@ node_modules/
 .DS_Store
 .claude/
 *.log
+users.json*
+crm-verif-envoi*.tar*

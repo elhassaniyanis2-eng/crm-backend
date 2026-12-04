@@ -1,0 +1,21 @@
+# Lancement avec Docker Compose : docker compose up -d --build
+# Les réglages et les clés (TAVILY_API_KEY, SMTP_*, CRM_PASSWORD…) sont lus dans le fichier .env, à côté de ce fichier.
+# Ils ne sont jamais copiés dans l'image.
+services:
+  crm:
+    build: .
+    image: crm-verif-envoi:latest
+    container_name: crm-verif-envoi
+    env_file: .env
+    environment:
+      PORT: "3000"
+      HOSTED: "true"        # accès protégé obligatoire : CRM_PASSWORD (création du 1er admin) ou ADMIN_USER / ADMIN_PASSWORD
+      DATA_DIR: /data
+    ports:
+      - "3000:3000"
+    volumes:
+      - crm-data:/data       # comptes, pipeline, désinscrits, formats d'email : conservés entre deux redémarrages
+    restart: unless-stopped
+
+volumes:
+  crm-data:

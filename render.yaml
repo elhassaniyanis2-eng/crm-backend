@@ -20,7 +20,11 @@ services:
         value: "true"
       - key: DATA_DIR
         value: /var/data
-      - key: CRM_PASSWORD   # obligatoire : mot de passe demandé à l'ouverture
+      - key: CRM_PASSWORD   # sert uniquement à créer le premier administrateur depuis la page ; refusé ensuite
+        sync: false
+      - key: ADMIN_USER     # facultatif : administrateur défini ici plutôt que depuis la page
+        sync: false
+      - key: ADMIN_PASSWORD
         sync: false
       - key: SMTP_HOST
         sync: false
@@ -43,4 +47,13 @@ services:
       - key: SMTP_PROBE
         value: "false"
       - key: PAPPERS_API_KEY
+        sync: false
+      # Prospection RSSI (facultatif). En ligne, la connexion « tvly login » n'existe pas : mets une clé Tavily.
+      - key: TAVILY_API_KEY   # recherche automatique des noms de RSSI (1 000 recherches/mois gratuites)
+        sync: false
+      - key: HUNTER_API_KEY
+        sync: false
+      - key: FT_CLIENT_ID     # offres d'alternance France Travail
+        sync: false
+      - key: FT_CLIENT_SECRET
         sync: false
