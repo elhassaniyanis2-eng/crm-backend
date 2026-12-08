@@ -762,6 +762,14 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
     const pretty = ordered.map(w => w.length > 2 && isCaps(w) ? w.charAt(0) + w.slice(1).toLowerCase() : w).join(' '); // « GANNE Christophe » → « Christophe Ganne »
     return { name: pretty, role: parts[1] || '', company: parts.slice(2).join(' - '), nameOnly: parts.length < 2 };
   }
+  /* Épuration des profils trouvés par la recherche web : on ne garde que le RSSI en poste de la société, en France.
+     Mot de la société : mot entier (ou début de mot s'il fait 5 lettres ou plus : « Damart » dans « Damartex »). */
+  const FR_PLACE = /\b(france|[îi]le[- ]de[- ]france|paris|lyon|marseille|toulouse|nice|nantes|strasbourg|montpellier|bordeaux|lille|rennes|reims|grenoble|rouen|toulon|dijon|angers|brest|tours|metz|nancy|caen|orl[ée]ans|clermont|limoges|amiens|perpignan|besan[çc]on|auvergne|bretagne|brittany|normandie|normandy|occitanie|nouvelle[- ]aquitaine|grand est|hauts[- ]de[- ]france|pays de la loire|provence|centre[- ]val de loire|bourgogne|burgundy|corse|corsica|la d[ée]fense|courbevoie|puteaux|nanterre|boulogne|issy|levallois|neuilly|saint[- ]denis|versailles|massy|rueil|guyancourt|v[ée]lizy|montrouge|ch[âa]tillon)\b/i;
+  const NOT_RSSI = /\b(adjoint|adj\.|deputy|assistant|assistante|chief of staff|bras droit|fractional|virtual|v-?ciso|advisory|advisor|conseiller|consultant|consultante|freelance|ind[ée]pendant|retired|retrait[ée]|aspiring|student|[ée]tudiant|alternant|apprenti|stagiaire|intern|open to|[àa] l['’][ée]coute|opportunit[ée]s?|recherche (de |d['’]un )?(poste|emploi)|business (information )?security officer|biso)\b/i;
+  const FOREIGN = /\b(gmbh|ag|s\.?p\.?a|ltd|limited|inc|llc|bv|nv|oy|plc|pty|italiane|italia|deutschland|espa[ñn]a|uk|usa|india|brasil|brazil|canada|belgium|belgique|nederland|norge|norway|sverige|sweden|scandinavia|nordics|poland|polska|portugal|maroc|morocco|tunisie|alg[ée]rie|suisse|switzerland|luxembourg|monaco)\b/i;
+  const wordIn = (text, w) => w.length >= 5 ? new RegExp('(^|[^a-z0-9])' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).test(text) : new RegExp('(^|[^a-z0-9])' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '($|[^a-z0-9])').test(text);
+  // Employeur cité : partie « société » du titre et ce qui suit « at / chez / @ » dans l'accroche, le poste actuel et la dernière expérience.
+  const employerOf = (...parts) => parts.flatMap(t => [...String(t || '').matchAll(/(?:\bat|\bchez|@|\bpour|\bfor)\s+([^|·,;()\n]+)/gi)].map(m => m[1].trim())).filter(Boolean);
   async function webFindRssi(companyName, sigle) {
     const label = (String(sigle || '').length >= 3 ? sigle : String(companyName || '').replace(/\(.*?\)/g, ' ').replace(/\b(SA|SAS|SE|SARL|SASU)\b/g, '')).replace(/\s+/g, ' ').trim();
     if (!label) return { contacts: [], error: '' };
@@ -769,6 +777,8 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
       const r = await webSearch(label);
       if (r.error) return { contacts: [], error: r.error };
       const want = norm(label).split(' ').filter(w => w.length >= 3);
+      const shortSigle = want.join('').length <= 4; // sigle court (CSF, EDF…) : il doit être cité comme employeur, pas n'importe où (« NIST CSF »)
+      const has = (text, words) => words.length && words.every(w => wordIn(text, w));
       // Classement : RSSI groupe / global en tête ; adjoint, BISO, CISO de pays ou de région après ; bonus si basé en France.
       const rank = (base, role, desc) => {
         let c = base;
@@ -795,8 +805,25 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
         if (!ROLE_WEB.test(p.role) && (ROLE_WEB.test(headline) || ROLE_WEB.test(currentRole))) p.role = ROLE_WEB.test(headline) ? headline : currentRole; // « VP Security » dans le titre, « Group CISO » dans l'accroche
         if (!p.role) p.role = headline || currentRole;
         if (!p.role) p.role = (d.match(ROLE_WEB) || [''])[0].toUpperCase().replace(/^RESPONSABLE.*/, 'Responsable sécurité des SI');
-        if (!want.length || !want.every(w => (p.nameOnly ? norm(it.title + ' ' + d) : ntext).includes(w))) continue; // la société doit apparaître dans le poste de la personne
-        const current = !/\b(ex|former|ancien|anciennement|previously)\b/i.test(p.role) && (!p.company || want.some(w => norm(about).includes(w)));
+        if (!has(p.nameOnly ? norm(it.title + ' ' + d) : ntext, want)) continue; // la société doit apparaître dans le poste de la personne (mot entier)
+        // Épuration : poste exact, en France, chez cette société.
+        const location = pick(/Location:\s*(.+?)(?=\s+(?:Experience|LinkedIn|Description|Seniority):|\n|$)/i);
+        if (location && !FR_PLACE.test(location)) continue; // basé hors de France
+        if (!location && !FR_PLACE.test(it.title + ' ' + d)) continue; // lieu inconnu et aucun indice de France dans le profil
+        if (![p.role, headline, currentRole, firstExp].some(t => ROLE_WEB.test(t))) continue; // poste de sécurité lu seulement dans la description : trop incertain
+        if (NOT_RSSI.test(p.role) || NOT_RSSI.test(headline) || NOT_RSSI.test(currentRole)) continue; // adjoint, assistant, consultant, ancien, en recherche…
+        if ([p.role, currentRole].some(t => /^\s*(ex|former|ancien|anciennement|previously)\b/i.test(t))) continue; // ancien poste
+        const employers = [p.company, ...employerOf(it.title, headline, currentRole, firstExp)].filter(Boolean);
+        if (employers.some(e => FOREIGN.test(e) && !/\bfrance\b/i.test(e))) continue; // entité étrangère du groupe (Poste Italiane, Securitas nv…), sauf si la France est citée (« RSSI France & Maroc »)
+        const ours = e => has(norm(e), want);
+        if (shortSigle && !employers.some(ours)) continue;
+        // Employeur actuel cité ailleurs (titre, accroche, poste actuel ; à défaut la dernière expérience) : s'il n'est pas cette société,
+        // c'est un ancien poste (titre périmé) ou une autre société au nom proche (CNRS pour CNR).
+        const real = e => /\p{L}{3}/u.test(e);
+        const primary = employerOf(p.role, headline, currentRole).filter(real);
+        if (primary.length && !primary.some(ours)) continue; // employeur actuel : une autre société
+        if (!primary.length) { const last = employerOf(firstExp).filter(real); if (last.length && !last.some(ours)) continue; } // dernière expérience : une autre société
+        const current = true;
         const key = norm(p.name);
         if (seen.has(key)) continue;
         seen.add(key);

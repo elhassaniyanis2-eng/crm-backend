@@ -256,7 +256,7 @@
     <div id="autoBox" class="hidden">
       <div class="warnbox hidden" id="autoWarn"></div>
       <div class="autoinfo" id="autoInfo"></div>
-      <label class="check"><input type="checkbox" id="incWarn"> Inclure aussi les contacts « à contrôler » (société à confirmer)</label>
+      <label class="check"><input type="checkbox" id="incWarn"> Inclure aussi les contacts « à contrôler » (société à confirmer, poste hors cible, plusieurs contacts…)</label>
       <div class="maprow"><label>Rythme</label><select id="delay">
         <option value="20">1 message toutes les 20 secondes</option>
         <option value="30" selected>1 message toutes les 30 secondes</option>
@@ -347,7 +347,7 @@ const MAIL_IN=/[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}/g;
 const PHONE_IN=/(?:\+|00)?\(?\d(?:[\s.\-()]*\d){7,14}/g;
 const H_COMPANY=["entreprise","societe","société","company","raison","organisation","nom","name"];
 const H_STRONG=["entreprise","societe","société","company","raison","organisation"];
-let PERSON_COLS=[],TITLE_COL=-1; // colonnes « contact / prénom / nom » et « poste / fonction », si le fichier a des en-têtes
+let PERSON_COLS=[],TITLE_COL=-1,STATUS_COL=-1; // colonnes « contact / prénom / nom » et « poste / fonction », si le fichier a des en-têtes
 const H_ANY=[...H_COMPANY,"poste","fonction","email","mail","courriel","tel","phone","mobile","portable","contact","adresse","ville","site"];
 const hasMailOrPhone=c=>{const t=String(c||"");return (t.match(MAIL_IN)||[]).length>0||(t.replace(MAIL_IN," ").match(PHONE_IN)||[]).length>0;};
 // Analyse une ligne : renvoie tous les emails, tous les numéros et les textes restants (candidats « entreprise »).
@@ -388,6 +388,7 @@ function ingest(t,fileName){
   const la=hl.findIndex((h,i)=>i!==strong&&i!==fi&&noCoord(h)&&(/contact|interlocuteur|dirigeant|personne|responsable/.test(h)||((strong>-1||fi>-1)&&/^(nom|name)\b|last|famille/.test(h))));
   PERSON_COLS=[fi,la].filter(i=>i>-1);
   TITLE_COL=hl.findIndex(h=>/poste|fonction|titre|job|qualit/.test(h));
+  STATUS_COL=hl.findIndex(h=>/^(statut|[ée]tat)\b/.test(h)&&noCoord(h)); // statut de la société déclaré dans le fichier
   COMPANY_COL=strong>-1?strong:hl.findIndex((h,i)=>!PERSON_COLS.includes(i)&&i!==TITLE_COL&&H_COMPANY.some(w=>h.includes(w))&&noCoord(h));
   const opt='<option value="auto">Auto — reconnu par le contenu</option><option value="">Ignorer</option>'+HEADERS.map((h,i)=>`<option value="${i}">${esc(h)}</option>`).join("");
   ["cEmail","cPhone","cCompany"].forEach(id=>{$(id).innerHTML=opt;$(id).value="auto";});
@@ -412,6 +413,7 @@ function preview(){
       rawPhone:pick(cP,cells,d.phones[0]||""),
       person:PERSON_COLS.map(own).filter(Boolean).join(" "),
       title:TITLE_COL>-1?own(TITLE_COL):"",
+      declared:STATUS_COL>-1?cells[STATUS_COL]||"":"",
       company:chosen};
   });
   appendExtra();
@@ -508,11 +510,38 @@ $("stop").onclick=()=>{STOP=true;$("stop").disabled=true;};
 
 // ---------- État d'un contact ----------
 // ok = tout est bon · warn = à contrôler · bad = problème · wait = pas encore vérifié
+// Motifs du contrôle : « bad » = ligne refusée (jamais envoyée), « warn » = à contrôler avant l'envoi.
+const TARGET_RE=/rssi|ciso|cso\b|cyber|securit|dsi\b|cio\b|cto\b|systemes? d.?information|information (technology|security|systems?)|\bit\b|informatique|technique|technolog|infrastructure|\bsoc\b|\biam\b|chief information|grc|risques?|conformite|compliance|dpo|president|ceo|fondateur|founder|directeur general|\bdg\b|gerant/;
+const MULTI_RE=/\s(et|and|&)\s|\/|,|;|\+/;
+const plain=t=>String(t||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"");
+function checks(x){
+  const bad=[],warn=[];
+  if(!x.done)return {bad,warn};
+  const c=x.co,ml=c&&c.mailLink,mail=x.rawEmail||"";
+  if(c&&c.status==="fermée")bad.push("société fermée"+(c.closed?" le "+c.closed:"")+" selon l'annuaire");
+  if(c&&c.status==="introuvable")bad.push("société introuvable dans l'annuaire");
+  if(x.email&&x.email.status==="invalide")bad.push("email invalide ("+x.email.reason+")");
+  if(x.phone&&x.phone.status==="invalide")bad.push("téléphone invalide");
+  if(!mail&&!x.rawPhone)bad.push(x.person?"aucun email ni téléphone pour ce contact (LinkedIn seul ne permet pas l'envoi)":"aucun contact sur la ligne");
+  if(mail&&PUBLIC_DOM.test(mail))bad.push("email personnel ("+mail.split("@")[1]+") : rien ne prouve le lien avec la société");
+  else if(ml&&ml.kind==="diff")bad.push("le domaine de l'email ("+mail.split("@")[1]+") n'est pas celui de la société");
+  if(c&&c.status==="à confirmer")warn.push(c.reason);
+  const d=plain(x.declared);
+  if(d&&c&&(c.status==="active"||c.status==="fermée")){
+    const saysClosed=/inacti|ferm|radi|cess|liquid/.test(d),saysOpen=!saysClosed&&/acti|ouvert/.test(d);
+    if(c.status==="active"&&saysClosed)warn.push("le fichier indique « "+x.declared+" » mais la société est active dans l'annuaire");
+    if(c.status==="fermée"&&saysOpen)warn.push("le fichier indique « "+x.declared+" » mais la société est fermée");
+  }
+  if(c&&/nom officiel est différent/.test(c.reason||""))warn.push("nom différent du nom officiel ("+c.official+")");
+  if(mail&&GENERIC_MAIL.test(mail))warn.push("adresse générique ("+mail+") : personne n'est nommé");
+  if(MULTI_RE.test(x.person||""))warn.push("plusieurs contacts dans la même case : seul le premier email est utilisé");
+  if(x.title&&!TARGET_RE.test(plain(x.title)))warn.push("poste hors cible (« "+x.title+" ») : ni sécurité, ni DSI, ni direction");
+  return {bad,warn};
+}
 function state(x){
   if(!x.done)return "wait";
-  if((x.email&&x.email.status==="invalide")||(x.phone&&x.phone.status==="invalide")||(x.co&&(x.co.status==="fermée"||x.co.status==="introuvable")))return "bad";
-  if(x.co&&x.co.status==="à confirmer")return "warn";
-  return "ok";
+  const k=checks(x);
+  return k.bad.length?"bad":k.warn.length?"warn":"ok";
 }
 function counts(){const c={all:ROWS.length,ok:0,warn:0,bad:0,wait:0};ROWS.forEach(x=>c[state(x)]++);return c;}
 const B=(cls,txt)=>`<span class="badge ${cls}">${txt}</span>`;
@@ -537,7 +566,9 @@ function tags(x){
   else if(x.done&&x.rssi&&needRssi(x))t.push(B("b-wait","RSSI à trouver"));
   if(x.note)t.push(B("b-wait","Note"));
   if(ml&&ml.kind==="ok")t.push(B("b-ok","Email de la société"));
-  else if(ml&&ml.kind==="diff")t.push(B("b-warn","Email ≠ société"));
+  else if(ml&&ml.kind==="diff")t.push(B("b-bad","Email ≠ société"));
+  if(x.done&&x.rawEmail&&PUBLIC_DOM.test(x.rawEmail))t.push(B("b-bad","Email perso"));
+  if(x.done&&!x.rawEmail&&!x.rawPhone)t.push(B("b-bad","Aucune coordonnée"));
   return t.join("");
 }
 const kv=(k,v)=>v?`<span class="k">${k}</span> ${esc(v)}<br>`:"";
@@ -552,7 +583,8 @@ function linkedin(x){
     :lk("https://www.linkedin.com/search/results/companies/?keywords="+q,"LinkedIn (société)");
 }
 function more(x){
-  const c=x.co,blocks=[],ex=(c&&c.extra)||{},ct=(c&&c.contact)||{};
+  const c=x.co,blocks=[],ex=(c&&c.extra)||{},ct=(c&&c.contact)||{},k=checks(x);
+  if(k.bad.length||k.warn.length)blocks.push(`<div class="blk"><h4>Contrôle</h4><div>${k.bad.map(m=>`<span style="color:var(--bad)">Refusée : ${esc(m)}</span><br>`).join("")}${k.warn.map(m=>`<span style="color:var(--warn)">À contrôler : ${esc(m)}</span><br>`).join("")}</div></div>`);
   if(x.company||x.rawSiren)blocks.push(`<div class="blk"><h4>Société</h4><div>${!x.done?'<span class="k">Pas encore vérifiée.</span>':c?
     esc(cap(c.reason))+"<br>"+kv("Nom officiel :",c.official)+kv("SIREN :",(c.siren||"").replace(/(\d{3})(\d{3})(\d{3})/,"$1 $2 $3"))+kv("Siège :",c.address)+kv("Créée le",c.created)+kv("Fermée le",c.closed)
     +kv("Forme :",ex.forme)+kv("Effectif :",ex.effectif)+kv("Dirigeants :",(c.leaders||[]).map(l=>l.name+(l.role?" ("+l.role+")":"")).join(", "))+kv("Pappers :",ex.pappers)
@@ -658,12 +690,12 @@ $("todo").onclick=e=>{
 // ---------- Export des résultats ----------
 $("export").onclick=()=>{
   const cell=v=>{v=v==null?"":String(v);return /[";\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;};
-  const head=["entreprise","email","statut_email","telephone","statut_telephone","statut_societe","detail_societe","nom_officiel","siren","siege","bilan","contact","poste_indique","poste_registre","detail_poste","lien_email_societe","dirigeants","effectif","lien_pappers","lien_societe_com","source","contact_trouve_par","note"];
+  const head=["entreprise","email","statut_email","telephone","statut_telephone","statut_societe","detail_societe","nom_officiel","siren","siege","bilan","contact","poste_indique","poste_registre","detail_poste","lien_email_societe","dirigeants","effectif","lien_pappers","lien_societe_com","source","contact_trouve_par","note","motifs_refus","points_a_controler"];
   const lab={ok:"OK",warn:"à contrôler",bad:"problème",wait:"non vérifié"};
   const lines=ROWS.map(x=>[x.company,x.rawEmail,x.email?(x.email.status==="invalide"?"invalide":"vérifié"):"",(x.phone&&x.phone.e164)||x.rawPhone,x.phone?(x.phone.status==="invalide"?"invalide":"vérifié"):"",
     x.co?x.co.status:"",x.co?x.co.reason:"",x.co?x.co.official:"",(x.co&&x.co.siren)||x.rawSiren,x.co?x.co.address:"",lab[state(x)],
     x.person||(x.co&&x.co.contact&&x.co.contact.role&&x.co.contact.name)||"",x.title,x.co&&x.co.contact?x.co.contact.role:"",x.co&&x.co.contact?x.co.contact.note:"",x.co&&x.co.mailLink?x.co.mailLink.note:"",
-    x.co?(x.co.leaders||[]).map(l=>l.name+(l.role?" ("+l.role+")":"")).join(", "):"",x.co&&x.co.extra?x.co.extra.effectif:"",x.co&&x.co.links?x.co.links.pappers:"",x.co&&x.co.links?x.co.links.societe:"",x.source||(SRC?"fichier "+SRC:"import"),x.found?x.found.source:"",x.note||""].map(cell).join(";"));
+    x.co?(x.co.leaders||[]).map(l=>l.name+(l.role?" ("+l.role+")":"")).join(", "):"",x.co&&x.co.extra?x.co.extra.effectif:"",x.co&&x.co.links?x.co.links.pappers:"",x.co&&x.co.links?x.co.links.societe:"",x.source||(SRC?"fichier "+SRC:"import"),x.found?x.found.source:"",x.note||"",checks(x).bad.join(" | "),checks(x).warn.join(" | ")].map(cell).join(";"));
   const blob=new Blob(["﻿"+head.join(";")+"\n"+lines.join("\n")],{type:"text/csv;charset=utf-8"});
   const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="contacts-verifies.csv";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
   toast("Fichier « contacts-verifies.csv » téléchargé.","ok");

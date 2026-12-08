@@ -31,6 +31,16 @@ Pour chaque contact vérifié, la fiche affiche :
 - **Contact et poste** : ajoute des colonnes `contact` (ou `prénom` + `nom`) et `poste` dans ton fichier. Si la personne est un dirigeant déclaré, son poste officiel est affiché et comparé au poste indiqué. Sinon (salarié), des liens **LinkedIn** et **Google** permettent de vérifier le poste à la main — LinkedIn interdit la lecture automatique des profils.
 - **Email** : l'outil compare le domaine de l'adresse au nom de la société (« email de la société ✓ », « email ≠ société » ou messagerie grand public), et repère si `prenom.nom@…` correspond à un dirigeant.
 
+## Contrôle des lignes importées
+
+Chaque ligne vérifiée reçoit un verdict, avec ses motifs (bloc « Contrôle » de la fiche et colonnes `motifs_refus` et `points_a_controler` de l'export) :
+
+- **Refusée** (jamais envoyée) : société fermée ou introuvable dans l'annuaire ; email ou téléphone invalide ; aucun email ni téléphone (contact vide, ou LinkedIn seul) ; email d'une messagerie grand public (gmail, hotmail…) ; email dont le domaine n'est pas celui de la société.
+- **À contrôler** (envoyée seulement si la case « inclure les lignes à contrôler » est cochée) : société à confirmer ; statut indiqué dans le fichier (colonne `statut` ou `état`) contraire à l'annuaire ; nom différent du nom officiel ; adresse générique (contact@…) ; plusieurs contacts dans la même case (seul le premier email est utilisé) ; poste hors cible (ni sécurité, ni DSI/IT, ni direction).
+- **OK** : aucun des points ci-dessus.
+
+Une ligne refusée faute d'email repasse en OK si la recherche du RSSI trouve une adresse professionnelle.
+
 ## Partage et mot de passe
 
 - **Comptes et rôles** : l'outil demande un identifiant et un mot de passe avant d'afficher quoi que ce soit.
@@ -125,6 +135,7 @@ Trouve des entreprises qualifiées puis le contact de leur RSSI, et les ajoute a
 - **Métier recherché** : référentiel de 31 métiers (cybersécurité, informatique, data, fonctions support, commerce, industrie et logistique, santé, hôtellerie, formation), dans `metiers.js`. Pour chacun : le top 10 des KPI et le top 10 des mots-clés des fiches de poste, ainsi que le code ROME. Choisir un métier remplit les mots-clés de recherche et affiche sa fiche ; les offres trouvées sont étiquetées par métier, et une offre du métier choisi ajoute 5 points au score. Le référentiel est établi à partir des référentiels publics (ROME, ANSSI, Cigref) : indicatif.
 - **Entreprises qui recrutent en alternance (LinkedIn)** : offres d'alternance publiées sur LinkedIn pour tes mots-clés et ta zone (ville ou région), trouvées par le moteur de recherche configuré (`TAVILY_API_KEY`…), puis contrôle de chaque employeur dans l'annuaire. LinkedIn n'ouvre pas ses offres par API ni par « Se connecter avec LinkedIn » : seuls les titres et extraits du moteur sont lus, aucune page LinkedIn n'est ouverte. Les offres France Travail s'ajoutent si `FT_CLIENT_ID` et `FT_CLIENT_SECRET` sont renseignés (facultatif).
 - **Contact RSSI** : avec `HUNTER_API_KEY` (hunter.io, 25 sociétés par mois en gratuit), l'outil liste les personnes publiées pour le domaine de la société et retient en priorité RSSI / CISO, sinon DSI. Sans clé : cherche le nom sur LinkedIn (liens fournis), saisis-le, l'outil construit l'email au format de la société (confirmé par le serveur mail si `SMTP_PROBE=true`).
+- **Épuration des RSSI trouvés sur le web** : un profil n'est gardé que si c'est le RSSI / CISO en poste de cette société, en France. Sont écartés : les profils basés hors de France (ou sans aucun indice de France), les entités étrangères du groupe, les adjoints, assistants, chefs de cabinet, consultants, CISO « fractional » ou virtuels, anciens titulaires et personnes en recherche de poste, les profils dont l'employeur actuel est une autre société (titre périmé, homonyme comme CNRS pour CNR), les noms de société trouvés seulement dans un autre mot (« Saur » dans « Saurabh ») et les sigles courts qui ne sont pas cités comme employeur (« NIST CSF »). Mesure sur un lot indépendant de 100 sociétés : 4 contacts justes sur 5 proposés, aucun faux, 11 rejets sur 11 justifiés (échantillon petit, à confirmer).
 - **Score de qualification /100** : CA, effectif, offres d'alternance, secteur NIS2, croissance, rentabilité, contact identifié.
 - **Conformité** : la source de chaque contact est conservée (colonne `source` de l'export). Prospection B2B uniquement, message en rapport avec la fonction du destinataire, désinscription respectée.
 
