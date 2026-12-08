@@ -8,6 +8,7 @@ import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { parsePhoneNumberFromString } from 'libphonenumber-js/max';
 import { registerProspection, SECTORS, industryOf, compliance } from './prospection.js';
+import { registerAntispam } from './antispam.js';
 import { registerPipeline } from './pipeline.js';
 import { registerAuth } from './users.js'; // version complète : distingue mobile et fixe
 
@@ -41,10 +42,15 @@ const esc = s => String(s || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '
 app.get('/healthz', (req, res) => res.type('text').send('ok'));
 
 if (process.env.DATA_DIR) fs.mkdirSync(process.env.DATA_DIR, { recursive: true });
+// Anti-spam (voir antispam.js) : la page de désinscription /u/… est publique, elle est donc montée avant le contrôle d'accès.
+const DATA_DIR_PREFIX = process.env.DATA_DIR ? process.env.DATA_DIR.replace(/\/+$/, '') + '/' : '';
+const spam = registerAntispam(app, { file: DATA_DIR_PREFIX + 'envois.json', secretFile: DATA_DIR_PREFIX + 'cle-desinscription.txt', esc,
+  unsubscribed: () => unsubscribed(), unsubscribe: email => addUnsub(email) });
 const auth = registerAuth(app, {
   file: (process.env.DATA_DIR ? process.env.DATA_DIR.replace(/\/+$/, '') + '/' : '') + 'users.json',
   hosted: HOSTED, isHttps, clientIp, esc, sendMail: systemMail,
 });
+spam.mountApi(app);
 
 // Page principale : envoyée compressée (4 fois plus légère), et pas renvoyée du tout si le navigateur l'a déjà.
 let pageCache = null;
@@ -504,14 +510,18 @@ app.get('/api/config', (req, res) => {
     banner: banner(),
     maxPerMin: Number(process.env.SEND_MAX_PER_MIN || 20),
     unsubscribed: unsubscribed().size,
+    antispam: spam.status(),
   });
 });
 
+function addUnsub(email) {
+  if (!unsubscribed().has(email)) fs.appendFileSync(UNSUB_FILE, email + '\n');
+  pipe.markUnsub(email);
+}
 app.post('/api/unsubscribe', (req, res) => {
   const email = String(req.body?.email || '').trim().toLowerCase();
   if (!EMAIL_RE.test(email)) return res.status(400).json({ error: 'adresse invalide' });
-  if (!unsubscribed().has(email)) fs.appendFileSync(UNSUB_FILE, email + '\n');
-  pipe.markUnsub(email);
+  addUnsub(email);
   res.json({ ok: true, total: unsubscribed().size });
 });
 
@@ -522,10 +532,14 @@ async function deliver({ to, subject, text, inReplyTo, references }) {
   const pass = (process.env.SMTP_PASS || '').replace(/\s+/g, '');
   if (!pass || /^COLLE_ICI|^motdepasse/i.test(pass)) return { ok: false, status: 400, error: "Mot de passe d'envoi manquant : mets ton mot de passe d'application dans SMTP_PASS (fichier .env), puis relance l'outil" };
   if (unsubscribed().has(to)) return { ok: false, status: 403, error: 'adresse désinscrite (liste desinscrits.txt) — aucun envoi' };
-  if (!rateTake()) return { ok: false, status: 429, error: 'Limite d\'envoi atteinte, réessaie dans une minute' };
-  // Conformité : identité + désinscription ajoutées automatiquement
-  const foot = '\n\n—\n' + (process.env.SENDER_IDENTITY || '') + '\n' + (process.env.UNSUBSCRIBE || '');
-  const headers = { 'List-Unsubscribe': '<mailto:' + (process.env.SMTP_USER || '') + '?subject=STOP>' };
+  // Anti-spam : contenu, quotas, doublons, rebonds, pause (la place est réservée avant l'envoi, rendue si rien ne part).
+  const slot = spam.reserve({ to, subject, text, isReply: !!inReplyTo });
+  if (slot.error) return { ok: false, status: slot.status, error: slot.error };
+  if (!rateTake()) { slot.release(); return { ok: false, status: 429, error: 'Limite d\'envoi atteinte, réessaie dans une minute' }; }
+  // Conformité : identité + désinscription ajoutées automatiquement (lien en un clic quand le CRM a une adresse publique https)
+  const link = spam.unsubUrl(to);
+  const foot = '\n\n—\n' + (process.env.SENDER_IDENTITY || '') + '\n' + (process.env.UNSUBSCRIBE || '') + (link ? '\nSe désinscrire en un clic : ' + link : '');
+  const headers = spam.headers(to);
   try {
     const info = await getTransport().sendMail({
       from: process.env.SMTP_FROM || process.env.SMTP_USER, to, subject, ...mailParts(text, foot), headers,
@@ -533,7 +547,10 @@ async function deliver({ to, subject, text, inReplyTo, references }) {
     });
     return { ok: true, id: info.messageId };
   } catch (e) {
+    slot.release(); // rien n'est parti : la place est rendue
     if (e.code === 'EAUTH' || e.code === 'ECONNECTION' || e.code === 'ETIMEDOUT' || e.code === 'ESOCKET') transporter = null; // on repartira d'une connexion neuve
+    const refused = spam.failure(to, e); // rebond (boîte inexistante) ou blocage pour spam : liste noire ou pause des envois
+    if (refused) return { ok: false, status: /pause/.test(refused) ? 423 : 409, error: refused };
     const error = e.code === 'EAUTH'
       ? "Connexion refusée par le serveur mail : vérifie SMTP_USER et SMTP_PASS dans .env (pour Gmail, il faut un mot de passe d'application)"
       : e.code === 'ETIMEDOUT' || e.code === 'ECONNECTION' || e.code === 'ESOCKET'
@@ -559,13 +576,12 @@ function bannerHtml({ url }, src) {
 // Texte → HTML : liens cliquables, retours à la ligne gardés, bannière, puis mentions légales en petit.
 function mailParts(text, foot) {
   const b = banner();
-  if (!b.on) return { text: text + (foot || '') };
   const html = t => esc(t).replace(/https?:\/\/[^\s<]+[^\s<.,;:!?)]/g, u => `<a href="${u}">${u}</a>`).replace(/\r?\n/g, '<br>');
   return {
     text: text + (foot || ''),
-    html: `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#222222">${html(text)}</div>${bannerHtml(b, 'cid:hetic-banner')}`
+    html: `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#222222">${html(text)}</div>${b.on ? bannerHtml(b, 'cid:hetic-banner') : ''}`
       + (foot ? `<p style="font-family:Arial,Helvetica,sans-serif;font-size:11px;line-height:1.4;color:#888888;margin-top:12px">${html(foot.replace(/^\s*—\s*/, ''))}</p>` : ''),
-    attachments: [{ filename: 'hetic-banner.png', content: BANNER_IMG, cid: 'hetic-banner', contentType: 'image/png' }],
+    ...(b.on ? { attachments: [{ filename: 'hetic-banner.png', content: BANNER_IMG, cid: 'hetic-banner', contentType: 'image/png' }] } : {}),
   };
 }
 

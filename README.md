@@ -41,6 +41,21 @@ Chaque ligne vérifiée reçoit un verdict, avec ses motifs (bloc « Contrôle �
 
 Une ligne refusée faute d'email repasse en OK si la recherche du RSSI trouve une adresse professionnelle.
 
+## Anti-spam (ne pas tomber dans les spams des destinataires)
+
+Chaque envoi (premier message et relances) passe par `antispam.js` :
+
+- **Quotas** : 100 messages par jour au maximum (`SEND_MAX_PER_DAY`), avec une montée en charge pour une adresse neuve (20 le premier jour, +20 par jour, `SEND_WARMUP=off` pour la couper) ; 5 messages par jour au plus vers un même domaine (`SEND_MAX_PER_DOMAIN`) ; 20 secondes minimum entre deux envois (`SEND_MIN_GAP_SEC`). Rythme conseillé de l'envoi automatique : 1 message par minute.
+- **Contenu** : un message est bloqué s'il contient une variable non remplacée ou un passage entre crochets, un objet en majuscules, avec plusieurs « ! » ou un faux « RE: », un lien raccourci (bit.ly…), plus de 3 liens, du texte en majuscules, du code HTML ou du vocabulaire publicitaire (gratuit, garanti, cliquez ici…).
+- **Anti-doublon** : le même message n'est jamais renvoyé à la même adresse dans les 7 jours.
+- **Rebonds** : une adresse refusée par son serveur (boîte inexistante) n'est plus jamais contactée.
+- **Coupe-circuit** : si le serveur d'envoi refuse un message pour spam ou quota, tous les envois s'arrêtent 24 h (`SEND_PAUSE_HOURS`) ; reprise possible depuis l'étape d'envoi.
+- **Désinscription en un clic** (exigée par Gmail et Yahoo) : en-têtes `List-Unsubscribe` et `List-Unsubscribe-Post` et lien en bas du message vers la page publique `/u/…`, quand le CRM a une adresse https (Render, ou `PUBLIC_URL`). La réponse « STOP » reste valable.
+- **Format** : chaque email part en texte et en HTML.
+- **Diagnostic** : l'étape d'envoi affiche la délivrabilité de l'adresse d'envoi (SPF, DKIM, DMARC, MX, alignement). Avec un domaine à toi, ces trois enregistrements DNS sont indispensables.
+
+L'état (compteurs, rebonds, pause) est gardé dans `envois.json`, la clé des liens de désinscription dans `cle-desinscription.txt` (dans `DATA_DIR` s'il est défini, jamais publiés sur Git).
+
 ## Partage et mot de passe
 
 - **Comptes et rôles** : l'outil demande un identifiant et un mot de passe avant d'afficher quoi que ce soit.

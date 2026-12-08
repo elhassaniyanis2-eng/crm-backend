@@ -6,6 +6,7 @@
 *.txt
 pipeline.json*
 formats-email.json*
+envois.json*
 users.json*
 desinscrits.txt
 

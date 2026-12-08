@@ -44,6 +44,12 @@ services:
         sync: false
       - key: SEND_MAX_PER_MIN
         value: "20"
+      - key: SEND_MAX_PER_DAY
+        value: "100"
+      - key: SEND_MAX_PER_DOMAIN
+        value: "5"
+      - key: SEND_MIN_GAP_SEC
+        value: "20"
       - key: SMTP_PROBE
         value: "false"
       - key: PAPPERS_API_KEY

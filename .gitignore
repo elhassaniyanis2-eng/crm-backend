@@ -8,6 +8,7 @@
 *.txt
 pipeline.json*
 formats-email.json*
+envois.json*
 !test-50-societes.csv
 
 # Outils de tunnel et fichiers de partage

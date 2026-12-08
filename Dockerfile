@@ -16,7 +16,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 
 # Code de l'application
-COPY server.js prospection.js pipeline.js users.js metiers.js ./
+COPY server.js prospection.js pipeline.js users.js metiers.js antispam.js ./
 COPY public ./public
 COPY private ./private
 

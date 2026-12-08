@@ -100,7 +100,7 @@ export function registerPipeline(app, { safe, file, deliver, unsubscribed, ident
       if (!db.settings.auto) break;
       const r = await followup(c.email, 'automatique');
       if (r.ok) ok++; else ko++;
-      if (!r.ok && (r.status === 400 || /Connexion refusée|injoignable/.test(r.error || ''))) { stop = r.error; break; } // problème de réglage : on n'insiste pas
+      if (!r.ok && (r.status === 400 || r.status === 422 || r.status === 423 || /Connexion refusée|injoignable/.test(r.error || ''))) { stop = r.error; break; } // réglage, anti-spam (contenu, quota, pause) : on n'insiste pas
       await new Promise(res => setTimeout(res, db.settings.spacing * 1000));
     }
     lastRun = { at: Date.now(), ok, ko, stop };

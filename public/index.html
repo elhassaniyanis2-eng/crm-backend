@@ -255,13 +255,14 @@
     </div>
     <div id="autoBox" class="hidden">
       <div class="warnbox hidden" id="autoWarn"></div>
+      <details class="hhbox hidden" id="delivBox"><summary>Délivrabilité de l'adresse d'envoi</summary><div id="deliv" class="k" style="margin-top:8px"></div></details>
       <div class="autoinfo" id="autoInfo"></div>
       <label class="check"><input type="checkbox" id="incWarn"> Inclure aussi les contacts « à contrôler » (société à confirmer, poste hors cible, plusieurs contacts…)</label>
       <div class="maprow"><label>Rythme</label><select id="delay">
-        <option value="20">1 message toutes les 20 secondes</option>
-        <option value="30" selected>1 message toutes les 30 secondes</option>
-        <option value="60">1 message par minute</option>
+        <option value="30">1 message toutes les 30 secondes</option>
+        <option value="60" selected>1 message par minute (conseillé)</option>
         <option value="120">1 message toutes les 2 minutes</option>
+        <option value="180">1 message toutes les 3 minutes</option>
       </select></div>
     </div>
     <div class="maprow"><label>Objet</label><input id="subject" placeholder="Objet du message"></div>
@@ -768,7 +769,7 @@ function checkForm(){
   if(!text.trim()){$("sendMsg").textContent="Écris ton message.";$("body").focus();return null;}
   const hhMiss=window.HH&&/\{\s*hh_/i.test(subject+text)?HH.missing():[];
   if(hhMiss.length&&!confirm("Invitation Hack & Hook : complète d'abord les détails de l'événement ("+hhMiss.join(", ")+").\n\nEnvoyer quand même ?")){$("hhBox").open=true;return null;}
-  if(/\[[^\]\n]{2,}\]/.test(subject+" "+text)&&!confirm("Le message contient encore des passages entre crochets à compléter, par exemple « "+(subject+" "+text).match(/\[[^\]\n]{2,}\]/)[0]+" ».\n\nEnvoyer quand même ?"))return null;
+  if(/\[[^\]\n]{2,}\]/.test(subject+" "+text)){$("sendMsg").textContent="Complète d'abord les passages entre crochets, par exemple « "+(subject+" "+text).match(/\[[^\]\n]{2,}\]/)[0]+" » : l'anti-spam bloque les messages incomplets.";return null;}
   return {subject,text};
 }
 $("send").onclick=async()=>{
@@ -805,7 +806,7 @@ function fillVars(t,x){
     .replace(/( ?)\{\s*pr[ée]nom\s*\}/gi,(m,sp)=>pre?sp+pre:"").replace(/( ?)\{\s*nom\s*\}/gi,(m,sp)=>nom?sp+nom:"")
     .replace(/\{\s*poste\s*\}/gi,(x&&x.title)||"responsable de la sécurité des systèmes d'information");
 }
-async function loadConfig(){try{CONFIG=await (await fetch("/api/config")).json();}catch{CONFIG={};}$("logout").classList.toggle("hidden",!CONFIG.auth);renderAuto();
+async function loadConfig(){try{CONFIG=await (await fetch("/api/config")).json();}catch{CONFIG={};}loadDeliv();$("logout").classList.toggle("hidden",!CONFIG.auth);renderAuto();
   try{const me=await (await fetch("/api/me")).json();$("who").textContent=me.name||me.user||"";$("who").classList.toggle("hidden",!(me.user||me.name));$("settings").classList.toggle("hidden",!me.admin||!!me.open);$("mypw").classList.toggle("hidden",!me.canChangePassword);$("setup").classList.toggle("hidden",!me.setup);
     if(me.role==="user"){document.body.classList.add("limited");PMODE="registre";[...$("pMode").children].forEach(x=>x.classList.toggle("on",x.dataset.p==="registre"));$("pQBox").classList.remove("hidden");$("pKeys").classList.add("hidden");}}catch{}}
 // Contacts à qui l'envoi automatique écrira : vérifiés, email valide, société ni fermée ni introuvable, pas déjà contactés.
@@ -824,6 +825,20 @@ function autoPlan(){
   });
   return p;
 }
+// Délivrabilité : SPF, DKIM, DMARC, alignement de l'adresse d'envoi (contrôles DNS faits par le serveur, gardés 1 heure).
+let DELIV_AT=0;
+async function loadDeliv(){
+  if(!CONFIG.sendAllowed||Date.now()-DELIV_AT<60000)return;DELIV_AT=Date.now();
+  try{const r=await fetch("/api/antispam");if(!r.ok)return;const j=await r.json();const ch=(j.dns&&j.dns.checks)||[];
+    if(!ch.length)return;const bad=ch.filter(c=>!c.ok).length;
+    $("delivBox").classList.remove("hidden");$("delivBox").querySelector("summary").textContent="Délivrabilité de l'adresse d'envoi"+(j.dns.domain?" ("+j.dns.domain+")":"")+(bad?" — "+bad+" point"+(bad>1?"s":"")+" à corriger":" — OK");
+    if(bad)$("delivBox").open=true;
+    $("deliv").innerHTML=ch.map(c=>`<div>${c.ok?"✅":"⚠️"} <b>${esc(c.label)}</b> : ${esc(c.detail)}</div>`).join("")
+      +(j.paused?`<div style="margin-top:6px">⏸️ Envois en pause : ${esc(j.paused.reason)} <button class="btn ghost small" id="delivResume">Reprendre maintenant</button></div>`:"")
+      +`<div style="margin-top:6px">${j.bounces} adresse${j.bounces>1?"s":""} en rebond (plus jamais contactée${j.bounces>1?"s":""}) · ${j.oneClick?"désinscription en un clic active":"désinscription en un clic inactive : indique PUBLIC_URL (adresse https du CRM) dans .env"}</div>`;
+    const b=$("delivResume");if(b)b.onclick=async()=>{if(!confirm("Reprendre les envois maintenant ? La pause protège ta réputation d'expéditeur : ne reprends que si la cause est corrigée."))return;await fetch("/api/antispam/resume",{method:"POST"});DELIV_AT=0;loadConfig();};
+  }catch{}
+}
 // Aperçu de la bannière HETIC ajoutée en bas de chaque email (réglages BANNER et BANNER_URL côté serveur).
 function bannerPrev(){const b=CONFIG.banner;if(!b||!b.on)return "";
   return `<img src="/hetic-banner.png" width="600" alt="Bannière HETIC" style="display:block;width:100%;max-width:600px;height:auto;margin-top:16px">`;}
@@ -840,7 +855,8 @@ function renderAuto(){
   const skipped=[p.already&&pl(p.already,"contact")+" déjà contacté"+(p.already>1?"s":""),p.unverified&&pl(p.unverified,"contact")+" pas encore vérifié"+(p.unverified>1?"s":"")+" — lance la vérification à l'étape 2",
     p.problem&&pl(p.problem,"contact")+" avec un problème (email invalide, société fermée ou introuvable)",p.warn&&pl(p.warn,"contact")+" « à contrôler » (coche la case ci-dessous pour les inclure)",p.noMail&&pl(p.noMail,"contact")+" sans email"].filter(Boolean);
   const mins=Math.ceil(n*(+$("delay").value)/60);
-  $("autoInfo").innerHTML=`<span class="n">${n}</span> message${n>1?"s":""} à envoyer${n>1?" — environ "+mins+" min":""}`+(skipped.length?`<ul>${skipped.map(t=>"<li>Ignoré : "+esc(t)+"</li>").join("")}</ul>`:"");
+  const q=CONFIG.antispam,left=q?Math.max(0,q.cap-q.today):n;
+  $("autoInfo").innerHTML=`<span class="n">${n}</span> message${n>1?"s":""} à envoyer${n>1?" — environ "+mins+" min":""}`+(q?`<div class="k">Anti-spam : ${q.today} / ${q.cap} messages aujourd'hui${q.warmup&&q.cap<q.maxDay?" (montée en charge, jusqu'à "+q.maxDay+")":""} · ${q.maxDomain} au plus par domaine · ${q.minGap} s minimum entre deux envois${q.oneClick?" · désinscription en un clic":""}${n>left?` — <b>${n-left} partiront un autre jour</b>`:""}</div>`:"")+(skipped.length?`<ul>${skipped.map(t=>"<li>Ignoré : "+esc(t)+"</li>").join("")}</ul>`:"");
   if(n>1&&/\{\s*hh_/i.test($("subject").value+$("body").value)){ // invitation Hack & Hook : diversité des messages du lot
     const seen=new Map();p.go.forEach(x=>{const parts=String(x.person||"").trim().split(/\s+/).filter(Boolean);let t=fillVars($("subject").value+"\n"+$("body").value,x);[x.company,...parts].filter(Boolean).forEach(k=>t=t.split(k).join("#"));seen.set(t,(seen.get(t)||0)+1);});
     const same=Math.max(...seen.values());
@@ -848,6 +864,9 @@ function renderAuto(){
   const w=[];
   if(CONFIG.smtpReady===false)w.push("L'envoi n'est pas configuré (mot de passe manquant dans .env).");
   if(CONFIG.identityOk===false)w.push("Ton identité d'expéditeur est encore celle d'exemple : remplace SENDER_IDENTITY dans .env, puis relance l'outil.");
+  const as=CONFIG.antispam;
+  if(as&&as.paused)w.push("Envois en pause (anti-spam) jusqu'au "+new Date(as.paused.until).toLocaleString("fr-FR")+" : "+as.paused.reason);
+  if(as&&!as.paused&&as.today>=as.cap)w.push("Quota du jour atteint ("+as.cap+" messages) : reprise demain.");
   $("autoWarn").classList.toggle("hidden",!w.length);$("autoWarn").textContent=w.join(" ");
   $("autoStart").disabled=!n||w.length>0;
   $("autoStart").textContent=n?"Lancer l'envoi automatique ("+n+")":"Aucun contact à qui écrire";
@@ -878,9 +897,9 @@ $("autoStart").onclick=async()=>{
       if(!AUTO_STOP)r=await sendOne(x.rawEmail,fillVars(f.subject,x),fillVars(f.text,x),true);
     }
     if(r.status===401){why="arrêté : session expirée";break;}
-    if(r.ok){ok++;streak=0;}else if(r.status===409){ko++;}else{ko++;streak++;} // 409 = déjà contacté : ignoré, pas une panne
+    if(r.ok){ok++;streak=0;}else if(r.status===409){ko++;}else{ko++;streak++;} // 409 = déjà contacté, rebond ou quota du domaine : ignoré, pas une panne
     $("autoBar").style.width=Math.round((k+1)/targets.length*100)+"%";
-    if(!r.ok&&(r.status===400||/Connexion refusée/.test(r.detail))){why="arrêté : "+r.detail;break;} // problème de configuration : inutile de continuer
+    if(!r.ok&&(r.status===400||r.status===422||r.status===423||/Connexion refusée/.test(r.detail))){why="arrêté : "+r.detail;break;} // configuration, anti-spam (contenu, quota du jour, pause) : inutile de continuer
     if(streak>=3){why="arrêté après 3 échecs de suite";break;}
     if(k<targets.length-1)for(let s=delay;s>0&&!AUTO_STOP;s--){$("sendMsg").textContent=ok+" envoyé"+(ok>1?"s":"")+(ko?", "+ko+" échec"+(ko>1?"s":""):"")+" — prochain message dans "+s+" s…";await wait(1000);}
   }
@@ -1395,7 +1414,7 @@ $("pipeSend").onclick=async()=>{
   for(let k=0;k<due.length&&!PIPE_STOP;k++){
     $("pipeMsg").textContent="Relance "+(k+1)+" / "+due.length+" — "+due[k].email+"…";
     const r=await pipePost("/api/pipeline/followup",{email:due[k].email});
-    if(r.ok)ok++;else{ko++;if(r.status===400||r.status===401||/Connexion refusée|injoignable/.test(r.error||"")){why=r.error;break;}}
+    if(r.ok)ok++;else{ko++;if(r.status===400||r.status===401||r.status===422||r.status===423||/Connexion refusée|injoignable/.test(r.error||"")){why=r.error;break;}}
     $("pipeBar").style.width=Math.round((k+1)/due.length*100)+"%";
     if(k<due.length-1)for(let s=30;s>0&&!PIPE_STOP;s--){$("pipeMsg").textContent=ok+" envoyée"+(ok>1?"s":"")+(ko?", "+ko+" échec"+(ko>1?"s":""):"")+" — prochaine dans "+s+" s…";await wait(1000);}
   }
