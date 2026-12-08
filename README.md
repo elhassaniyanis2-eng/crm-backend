@@ -53,6 +53,7 @@ Chaque envoi (premier message et relances) passe par `antispam.js` :
 - **Désinscription en un clic** (exigée par Gmail et Yahoo) : en-têtes `List-Unsubscribe` et `List-Unsubscribe-Post` et lien en bas du message vers la page publique `/u/…`, quand le CRM a une adresse https (Render, ou `PUBLIC_URL`). La réponse « STOP » reste valable.
 - **Format** : chaque email part en texte et en HTML.
 - **Diagnostic** : l'étape d'envoi affiche la délivrabilité de l'adresse d'envoi (SPF, DKIM, DMARC, MX, alignement). Avec un domaine à toi, ces trois enregistrements DNS sont indispensables.
+- **DKIM et DMARC** : si ton fournisseur d'envoi signe déjà avec ton domaine (Google Workspace, Microsoft 365 : c'est le cas des domaines HETIC), il n'y a rien à faire. Sinon, `node scripts/dkim.mjs tondomaine.fr` crée la clé (`dkim-private.pem`, jamais publiée sur Git) et affiche les enregistrements DNS DKIM et DMARC à ajouter ; renseigne ensuite `DKIM_DOMAIN` et `DKIM_SELECTOR` (sur Render, colle la clé dans `DKIM_PRIVATE_KEY`). Le CRM signe alors chaque message, et le panneau de délivrabilité vérifie que la clé publiée correspond.
 
 L'état (compteurs, rebonds, pause) est gardé dans `envois.json`, la clé des liens de désinscription dans `cle-desinscription.txt` (dans `DATA_DIR` s'il est défini, jamais publiés sur Git).
 

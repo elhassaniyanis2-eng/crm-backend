@@ -25,3 +25,4 @@ lien-partage.txt
 .DS_Store
 render.yaml
 crm-verif-envoi*.tar*
+*.pem

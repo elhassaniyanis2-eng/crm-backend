@@ -24,3 +24,6 @@ node_modules/
 *.log
 users.json*
 crm-verif-envoi*.tar*
+
+# Clés DKIM (secrètes)
+*.pem

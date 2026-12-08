@@ -45,7 +45,7 @@ if (process.env.DATA_DIR) fs.mkdirSync(process.env.DATA_DIR, { recursive: true }
 // Anti-spam (voir antispam.js) : la page de désinscription /u/… est publique, elle est donc montée avant le contrôle d'accès.
 const DATA_DIR_PREFIX = process.env.DATA_DIR ? process.env.DATA_DIR.replace(/\/+$/, '') + '/' : '';
 const spam = registerAntispam(app, { file: DATA_DIR_PREFIX + 'envois.json', secretFile: DATA_DIR_PREFIX + 'cle-desinscription.txt', esc,
-  unsubscribed: () => unsubscribed(), unsubscribe: email => addUnsub(email) });
+  unsubscribed: () => unsubscribed(), unsubscribe: email => addUnsub(email), dkimKey: () => dkimOptions() });
 const auth = registerAuth(app, {
   file: (process.env.DATA_DIR ? process.env.DATA_DIR.replace(/\/+$/, '') + '/' : '') + 'users.json',
   hosted: HOSTED, isHttps, clientIp, esc, sendMail: systemMail,
@@ -450,9 +450,24 @@ app.get('/api/prospects/sectors', (req, res) => res.json(Object.entries(SECTORS)
 
 /* ---------- Envoi SMTP (contrôlé, message par message) ---------- */
 let transporter = null;
+// Signature DKIM faite par le CRM (facultative) : utile quand le fournisseur d'envoi ne signe pas avec ton domaine.
+// Clé : DKIM_PRIVATE_KEY (texte PEM, retours à la ligne écrits \n) ou fichier dkim-private.pem (dans DATA_DIR) ; créée par scripts/dkim.mjs.
+function dkimOptions() {
+  const domainName = (process.env.DKIM_DOMAIN || '').trim().toLowerCase(), keySelector = (process.env.DKIM_SELECTOR || '').trim();
+  if (!domainName || !keySelector) return null;
+  let privateKey = (process.env.DKIM_PRIVATE_KEY || '').replace(/\\n/g, '\n').trim();
+  if (!privateKey) { try { privateKey = fs.readFileSync((process.env.DATA_DIR ? process.env.DATA_DIR.replace(/\/+$/, '') + '/' : '') + 'dkim-private.pem', 'utf8').trim(); } catch {} }
+  if (!/BEGIN (RSA )?PRIVATE KEY/.test(privateKey)) { console.warn('  DKIM : clé privée introuvable (DKIM_PRIVATE_KEY ou dkim-private.pem) — messages non signés par le CRM'); return null; }
+  const from = (String(process.env.SMTP_FROM || '').match(/<([^>]+)>/) || [, process.env.SMTP_FROM || process.env.SMTP_USER || ''])[1];
+  const fromDom = String(from).split('@')[1]?.trim().toLowerCase() || '';
+  if (fromDom && fromDom !== domainName && !fromDom.endsWith('.' + domainName)) { console.warn('  DKIM : DKIM_DOMAIN (' + domainName + ') différent du domaine d\'envoi (' + fromDom + ') — signature désactivée (elle ne servirait pas à DMARC)'); return null; }
+  return { domainName, keySelector, privateKey, headerFieldNames: 'from:to:subject:date:message-id:list-unsubscribe:list-unsubscribe-post:mime-version:content-type' };
+}
 function getTransport() {
   if (transporter) return transporter;
+  const dkim = dkimOptions();
   transporter = nodemailer.createTransport({
+    ...(dkim ? { dkim } : {}),
     host: process.env.SMTP_HOST,
     port: Number(process.env.SMTP_PORT || 587),
     secure: String(process.env.SMTP_SECURE).toLowerCase() === 'true',

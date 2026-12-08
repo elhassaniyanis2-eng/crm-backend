@@ -22,7 +22,7 @@ const SPAM_WORDS = [/gratuit/i, /100\s?%/, /garanti/i, /urgent/i, /offre (exclus
   /sans engagement/i, /\bpromo(tion)?\b/i, /remise exceptionnelle/i, /prix (choc|cass[ée])/i, /derni[èe]re chance/i, /act now/i, /\bfree\b/i, /\$\$+|€€+/, /!{3,}/,
   /\b(viagra|casino|crypto|bitcoin|loterie|lottery)\b/i, /meilleur prix/i, /satisfait ou rembours[ée]/i, /argent facile/i, /sans frais/i, /ne manquez pas/i, /f[ée]licitations/i];
 
-export function registerAntispam(app, { file, secretFile, esc, unsubscribed, unsubscribe }) {
+export function registerAntispam(app, { file, secretFile, esc, unsubscribed, unsubscribe, dkimKey }) {
   /* ----- État persistant ----- */
   let st = { day: today(), count: 0, perDomain: {}, firstDay: '', lastAt: 0, recent: {}, bounces: [], pausedUntil: 0, pauseReason: '' };
   try { st = { ...st, ...JSON.parse(fs.readFileSync(file, 'utf8')) }; } catch {}
@@ -176,9 +176,18 @@ export function registerAntispam(app, { file, secretFile, esc, unsubscribed, uns
       add(!!dmarc, 'DMARC', dmarc ? dmarc.slice(0, 120) : 'aucun enregistrement DMARC : ajoute au minimum « v=DMARC1; p=none; rua=mailto:… » sur _dmarc.' + dom);
       const sel = (process.env.DKIM_SELECTOR || '').trim();
       const sels = sel ? [sel] : ['google', 'default', 'selector1', 'selector2', 'k1', 's1', 's2', 'mail', 'dkim', 'smtp', 'mx'];
-      let dkim = '';
-      for (const s of sels) { if ((await txt(s + '._domainkey.' + dom)).some(t => /p=/.test(t))) { dkim = s; break; } }
-      add(!!dkim, 'DKIM', dkim ? 'signature trouvée (sélecteur « ' + dkim + ' »)' : 'aucune clé DKIM trouvée (sélecteurs courants) : active la signature DKIM chez ton fournisseur mail, ou indique DKIM_SELECTOR');
+      let dkim = '', published = '';
+      for (const s of sels) { const t = (await txt(s + '._domainkey.' + dom)).find(t => /p=/.test(t)); if (t) { dkim = s; published = (t.match(/p=([^;\s]+)/) || [, ''])[1]; break; } }
+      add(!!dkim, 'DKIM', dkim ? 'clé publiée (sélecteur « ' + dkim + ' »)' : 'aucune clé DKIM trouvée : active la signature DKIM chez ton fournisseur mail, ou lance « node scripts/dkim.mjs ' + dom + ' » et publie l\'enregistrement affiché');
+      // Signature faite par le CRM : la clé publiée doit correspondre à la clé privée du CRM.
+      const own = dkimKey && dkimKey();
+      if (own) {
+        let mine = '';
+        try { mine = crypto.createPublicKey(own.privateKey).export({ type: 'spki', format: 'der' }).toString('base64'); } catch {}
+        const ok = !!mine && own.domainName === dom && (await txt(own.keySelector + '._domainkey.' + dom)).some(t => t.replace(/\s+/g, '').includes('p=' + mine));
+        add(ok, 'Signature du CRM', ok ? 'le CRM signe avec « ' + own.keySelector + ' » et la clé publiée correspond' : 'le CRM signe avec « ' + own.keySelector + '._domainkey.' + own.domainName + ' » mais la clé publique n\'est pas (encore) publiée dans le DNS : les messages échoueront à DKIM');
+      }
+      if (dmarc && /p=none/i.test(dmarc)) add(true, 'Politique DMARC', 'p=none (surveillance) : bien pour démarrer ; passe à p=quarantine une fois les rapports propres');
       let mx = []; try { mx = await dns.resolveMx(dom); } catch {}
       add(mx.length > 0, 'MX', mx.length ? 'le domaine reçoit les réponses' : 'le domaine ne reçoit pas d\'emails : les réponses et les STOP se perdent');
     }
