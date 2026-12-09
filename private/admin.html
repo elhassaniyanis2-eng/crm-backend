@@ -49,6 +49,36 @@
   .empty{color:var(--muted);padding:12px 0;}
   #toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;border-radius:8px;font-size:13px;display:none;max-width:90vw;}
   @media (max-width:700px){.tbl thead{display:none;}.tbl tr{display:block;border-bottom:1px solid var(--line);padding:8px 0;}.tbl td{display:block;border:0;padding:3px 0;}}
+
+  /* Thème « épuré » (même style que la page principale) */
+  :root{--bg:#f5f5f7;--panel:#fff;--ink:#1d1d1f;--muted:#6e6e73;--line:#e5e5ea;--line-2:#d2d2d7;--soft:#fafafc;--brand:#0071e3;--brand-2:#0077ed;--nav:#1d1d1f;
+    --ok:#1f8a3b;--ok-bg:#e9f7ee;--ok-line:#c6ebd2;--warn:#a05a00;--warn-bg:#fff4e5;--warn-line:#ffdfb0;--bad:#d70015;--bad-bg:#fdecee;--bad-line:#f9c9cf;}
+  body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display","Helvetica Neue","Inter",Arial,sans-serif;font-size:14.5px;letter-spacing:-.01em;}
+  .hero{background:rgba(251,251,253,.8);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);color:var(--ink);border-bottom:1px solid rgba(0,0,0,.08);position:sticky;top:0;z-index:20;padding:0 22px;}
+  .hero-in{max-width:1080px;height:52px;}
+  .logo{width:26px;height:26px;border-radius:7px;background:var(--ink);} .logo svg{width:14px;height:14px;}
+  h1{font-size:15px;font-weight:600;letter-spacing:-.02em;}
+  .nav a{color:#424245;border:0;border-radius:980px;padding:6px 12px;font-weight:500;} .nav a:hover{color:var(--ink);background:rgba(0,0,0,.05);border:0;}
+  .wrap{max-width:1080px;padding:0 22px 96px;}
+  .intro{text-align:center;padding:52px 0 14px;} .intro h2{font-size:clamp(28px,4.2vw,44px);font-weight:700;letter-spacing:-.035em;margin:0;line-height:1.1;} .intro p{color:var(--muted);font-size:clamp(15px,1.6vw,18px);margin:10px 0 0;}
+  .card{border:0;border-radius:18px;padding:32px 34px;margin-top:22px;box-shadow:0 2px 6px rgba(0,0,0,.03),0 8px 28px rgba(0,0,0,.05);}
+  h2{font-size:21px;font-weight:650;letter-spacing:-.025em;} .sub{font-size:14px;}
+  label{font-weight:500;color:#424245;}
+  input,select{border:1px solid var(--line-2);border-radius:12px;padding:11px 14px;font-size:14.5px;}
+  input:focus,select:focus{border-color:var(--brand);box-shadow:0 0 0 4px rgba(0,113,227,.16);}
+  select{appearance:none;-webkit-appearance:none;padding-right:36px;background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%236e6e73' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 14px center;}
+  .btn{border:0;border-radius:980px;padding:10px 20px;font-weight:500;font-size:14px;} .btn:hover{background:var(--brand-2);}
+  .btn.ghost{background:#e8e8ed;color:var(--ink);border:0;} .btn.ghost:hover{background:#dcdce1;}
+  .btn.small{padding:6px 13px;font-size:12.5px;} .btn.danger{color:var(--bad);}
+  .badge{border:0;border-radius:980px;padding:3px 10px;font-weight:500;}
+  .tbl th{font-weight:600;color:var(--muted);background:var(--soft);padding:11px 10px;} .tbl td{padding:12px 10px;} .tbl tbody tr:hover{background:var(--soft);}
+  .scroll{border-radius:14px;box-shadow:0 0 0 1px var(--line);}
+  .result{border:0;border-radius:14px;} .note{border:0;border-radius:12px;}
+  .cred code{border:0;background:#f0f0f3;border-radius:8px;}
+  dialog{border:0;border-radius:18px;box-shadow:0 20px 60px rgba(0,0,0,.25);} dialog::backdrop{background:rgba(0,0,0,.3);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);}
+  #toast{background:rgba(29,29,31,.9);-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);border-radius:14px;padding:12px 18px;}
+  input[type=checkbox],input[type=radio]{accent-color:var(--brand);}
+  @media(max-width:700px){.card{padding:22px 18px;}.intro{padding:32px 0 6px;}}
 </style>
 </head>
 <body>
@@ -59,6 +89,7 @@
 </div></div>
 
 <div class="wrap">
+  <header class="intro"><h2>Comptes et activité.</h2><p>Crée les accès, gère les mots de passe et vois qui a fait quoi.</p></header>
   <div class="card">
     <h2>Créer un utilisateur</h2>
     <p class="sub">Choisis toi-même le mot de passe et transmets-le comme tu veux, ou laisse l'outil en générer un. L'envoi par email est facultatif.</p>
