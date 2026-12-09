@@ -86,7 +86,20 @@
 
   <div class="card">
     <div class="row" style="margin:0 0 12px;justify-content:space-between"><div><h2>Utilisateurs</h2><p class="sub" id="info" style="margin:0"></p></div><button class="btn ghost small" id="csv">Exporter la liste</button></div>
-    <div class="scroll"><table class="tbl"><thead><tr><th>Identifiant</th><th>Nom et email</th><th>Rôle</th><th>Statut</th><th>Créé le</th><th>Dernière connexion</th><th></th></tr></thead><tbody id="list"></tbody></table></div>
+    <div class="scroll"><table class="tbl"><thead><tr><th>Identifiant</th><th>Nom et email</th><th>Rôle</th><th>Statut</th><th>Créé le</th><th>Dernière connexion</th><th>Activité</th><th></th></tr></thead><tbody id="list"></tbody></table></div>
+  </div>
+
+  <div class="card" id="jCard">
+    <div class="row" style="margin:0 0 12px;justify-content:space-between"><div><h2>Journal des actions</h2><p class="sub" style="margin:0">Ce que chaque compte a fait dans le CRM : connexions, recherches, vérifications, envois, relances, désinscriptions, gestion des comptes. Jamais de mot de passe ni de contenu de message.</p></div><button class="btn ghost small" id="jCsv">Exporter le journal</button></div>
+    <div class="grid">
+      <label>Compte<select id="jUser"><option value="">Tous les comptes</option></select></label>
+      <label>Action<select id="jAction"><option value="">Toutes les actions</option></select></label>
+      <label>Période<select id="jDays"><option value="1">Dernières 24 heures</option><option value="7">7 derniers jours</option><option value="30" selected>30 derniers jours</option><option value="90">90 derniers jours</option><option value="365">12 derniers mois</option></select></label>
+      <label>Rechercher<input id="jQ" placeholder="ex. une adresse, une société, une IP"></label>
+    </div>
+    <label class="check"><input type="checkbox" id="jFail"> Échecs et refus seulement</label>
+    <p class="k" id="jInfo" style="margin:12px 0 6px"></p>
+    <div class="scroll"><table class="tbl"><thead><tr><th>Date</th><th>Compte</th><th>Action</th><th>Détail</th><th>Résultat</th><th>Adresse IP</th></tr></thead><tbody id="jList"></tbody></table></div>
   </div>
 </div>
 <dialog id="dlg"><form id="dlgF" method="dialog">
@@ -130,7 +143,8 @@ function render(d){
     <td>${u.disabled?B("b-bad","Désactivé"):u.mustChange?B("b-warn","Mot de passe provisoire"):B("b-ok","Actif")}</td>
     <td>${frDT(u.created)}${u.createdBy?'<br><span class="k">par '+esc(u.createdBy)+"</span>":""}</td>
     <td>${frDT(u.lastLogin)}</td>
-    <td><div class="acts"><button class="btn ghost small" data-a="setpw">Définir le mot de passe</button><button class="btn ghost small" data-a="reset">Générer un provisoire</button>${u.email?'<button class="btn ghost small" data-a="resetmail">… et l\'envoyer</button>':""}<button class="btn ghost small" data-a="toggle">${u.disabled?"Réactiver":"Désactiver"}</button><button class="btn ghost small danger" data-a="del">Supprimer</button></div></td></tr>`).join(""):'<tr><td colspan="7" class="empty">Aucun utilisateur pour le moment.</td></tr>';
+    <td>${u.lastAction?frDT(u.lastAction)+'<br><span class="k">'+esc(u.lastActionLabel)+" · "+u.actions30+" action"+(u.actions30>1?"s":"")+" en 30 j</span>":'<span class="k">aucune action</span>'}</td>
+    <td><div class="acts"><button class="btn ghost small" data-a="journal">Voir ses actions</button><button class="btn ghost small" data-a="setpw">Définir le mot de passe</button><button class="btn ghost small" data-a="reset">Générer un provisoire</button>${u.email?'<button class="btn ghost small" data-a="resetmail">… et l\'envoyer</button>':""}<button class="btn ghost small" data-a="toggle">${u.disabled?"Réactiver":"Désactiver"}</button><button class="btn ghost small danger" data-a="del">Supprimer</button></div></td></tr>`).join(""):'<tr><td colspan="7" class="empty">Aucun utilisateur pour le moment.</td></tr>';
 }
 async function load(){try{const d=await api("GET","/api/admin/users");USERS=d.users;render(d);}catch(e){$("list").innerHTML='<tr><td colspan="7" class="empty">'+esc(e.message)+"</td></tr>";}}
 $("f").onsubmit=async e=>{
@@ -139,20 +153,21 @@ $("f").onsubmit=async e=>{
     const gen=document.querySelector('input[name="pm"]:checked').value==="gen";
     if(!gen){if($("p").value.length<10)throw new Error("le mot de passe doit faire au moins 10 caractères");if($("p").value!==$("p2").value)throw new Error("les deux mots de passe ne sont pas identiques");}
     const j=await api("POST","/api/admin/users",{username:$("u").value.trim().toLowerCase(),name:$("n").value,email:$("e").value,role:$("r").value,password:gen?"":$("p").value,mustChange:$("mc").checked,send:$("s").checked});
-    showCreds(j,"Utilisateur créé : "+(j.user.name||j.user.username));$("f").reset();pmSync();load();
+    showCreds(j,"Utilisateur créé : "+(j.user.name||j.user.username));$("f").reset();pmSync();load();loadJournal();
   }catch(err){$("res").innerHTML='<div class="result bad">'+esc(err.message)+"</div>";}
   $("go").disabled=false;$("st").textContent="";
 };
 $("list").onclick=async e=>{
   const b=e.target.closest("[data-a]");if(!b)return;const k=b.closest("tr").dataset.u,u=USERS.find(x=>x.username===k),a=b.dataset.a;
   try{
+    if(a==="journal"){showJournal(k);return;}
     if(a==="setpw"){$("dlgT").textContent="Définir le mot de passe de "+k;$("dp").value=$("dp2").value="";$("dmc").checked=false;$("dErr").textContent="";$("dlg").dataset.u=k;$("dlg").showModal();return;}
     if(a==="reset"||a==="resetmail"){
       if(!confirm("Créer un nouveau mot de passe provisoire pour "+k+" ? L'ancien ne marchera plus."))return;
       const j=await api("POST","/api/admin/users/"+encodeURIComponent(k)+"/reset",{send:a==="resetmail"});showCreds(j,"Nouveau mot de passe pour "+(j.user.name||k));
     }else if(a==="toggle"){await api("POST","/api/admin/users/"+encodeURIComponent(k),{disabled:!u.disabled});toast(u.disabled?"Compte réactivé":"Compte désactivé : l'utilisateur est déconnecté");}
     else if(a==="del"){if(!confirm("Supprimer définitivement le compte "+k+" ?"))return;await api("DELETE","/api/admin/users/"+encodeURIComponent(k));toast("Compte supprimé");}
-    load();
+    load();loadJournal();
   }catch(err){toast(err.message);}
 };
 $("csv").onclick=()=>{
@@ -170,7 +185,28 @@ $("dOk").onclick=async e=>{
   try{await api("POST","/api/admin/users/"+encodeURIComponent(k)+"/password",{password:$("dp").value,mustChange:$("dmc").checked});$("dlg").close();toast("Mot de passe de "+k+" enregistré");load();}
   catch(err){$("dErr").textContent=err.message;}
 };
-load();
+// ----- Journal des actions -----
+let JOUR=[];
+const jq=()=>new URLSearchParams({user:$("jUser").value,action:$("jAction").value,days:$("jDays").value,q:$("jQ").value.trim(),failed:$("jFail").checked?"1":"",limit:"2000"});
+async function loadJournal(){
+  try{
+    const d=await api("GET","/api/admin/journal?"+jq());JOUR=d.items;
+    const keep=(id,vals,label)=>{const el=$(id),v=el.value;el.innerHTML='<option value="">'+label+"</option>"+vals.map(x=>`<option value="${esc(x)}">${esc(x)}</option>`).join("");el.value=vals.includes(v)?v:"";};
+    keep("jUser",d.accounts,"Tous les comptes");keep("jAction",d.actions,"Toutes les actions");
+    const fails=JOUR.filter(x=>!x.ok).length;
+    $("jInfo").textContent=JOUR.length+" action"+(JOUR.length>1?"s":"")+(JOUR.length>=2000?" (les 2 000 plus récentes)":"")+(fails?" · "+fails+" échec"+(fails>1?"s":"")+" ou refus":"")+" · conservation : "+d.days+" jours";
+    $("jList").innerHTML=JOUR.length?JOUR.map(x=>`<tr><td style="white-space:nowrap">${frDT(x.at)}</td><td><b>${esc(x.user)}</b>${x.name&&x.name!==x.user?'<br><span class="k">'+esc(x.name)+"</span>":""}</td><td>${esc(x.action)}</td><td>${esc(x.detail)||'<span class="k">—</span>'}${x.error?'<br><span class="k" style="color:var(--bad)">'+esc(x.error)+"</span>":""}</td><td>${x.ok?B("b-ok","Réussi"):B("b-bad","Échec")}</td><td class="k">${esc(x.ip)||"—"}</td></tr>`).join(""):'<tr><td colspan="6" class="empty">Aucune action pour ces filtres.</td></tr>';
+  }catch(e){$("jList").innerHTML='<tr><td colspan="6" class="empty">'+esc(e.message)+"</td></tr>";}
+}
+function showJournal(k){$("jUser").innerHTML+=`<option value="${esc(k)}">${esc(k)}</option>`;$("jUser").value=k;$("jAction").value="";loadJournal();$("jCard").scrollIntoView({behavior:"smooth",block:"start"});}
+["jUser","jAction","jDays","jFail"].forEach(id=>$(id).onchange=loadJournal);
+let jT;$("jQ").oninput=()=>{clearTimeout(jT);jT=setTimeout(loadJournal,300);};
+$("jCsv").onclick=()=>{
+  const q=v=>'"'+String(v==null?"":v).replace(/"/g,'""')+'"';
+  const rows=[["date","compte","nom","role","action","detail","resultat","erreur","adresse_ip"]].concat(JOUR.map(x=>[frDT(x.at),x.user,x.name,x.role,x.action,x.detail,x.ok?"réussi":"échec",x.error||"",x.ip]));
+  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob(["﻿"+rows.map(r=>r.map(q).join(";")).join("\n")],{type:"text/csv"}));a.download="journal-crm.csv";a.click();
+};
+load();loadJournal();
 </script>
 </body>
 </html>

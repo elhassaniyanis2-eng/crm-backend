@@ -9,6 +9,7 @@ import zlib from 'node:zlib';
 import { parsePhoneNumberFromString } from 'libphonenumber-js/max';
 import { registerProspection, SECTORS, industryOf, compliance } from './prospection.js';
 import { registerAntispam } from './antispam.js';
+import { createJournal } from './journal.js';
 import { registerPipeline } from './pipeline.js';
 import { registerAuth } from './users.js'; // version complète : distingue mobile et fixe
 
@@ -44,11 +45,13 @@ app.get('/healthz', (req, res) => res.type('text').send('ok'));
 if (process.env.DATA_DIR) fs.mkdirSync(process.env.DATA_DIR, { recursive: true });
 // Anti-spam (voir antispam.js) : la page de désinscription /u/… est publique, elle est donc montée avant le contrôle d'accès.
 const DATA_DIR_PREFIX = process.env.DATA_DIR ? process.env.DATA_DIR.replace(/\/+$/, '') + '/' : '';
+// Journal des actions de chaque compte (voir journal.js), consultable dans Réglages.
+const journal = createJournal({ file: DATA_DIR_PREFIX + 'journal.jsonl' });
 const spam = registerAntispam(app, { file: DATA_DIR_PREFIX + 'envois.json', secretFile: DATA_DIR_PREFIX + 'cle-desinscription.txt', esc,
   unsubscribed: () => unsubscribed(), unsubscribe: email => addUnsub(email), dkimKey: () => dkimOptions() });
 const auth = registerAuth(app, {
   file: (process.env.DATA_DIR ? process.env.DATA_DIR.replace(/\/+$/, '') + '/' : '') + 'users.json',
-  hosted: HOSTED, isHttps, clientIp, esc, sendMail: systemMail,
+  hosted: HOSTED, isHttps, clientIp, esc, sendMail: systemMail, journal,
 });
 spam.mountApi(app);
 
@@ -610,7 +613,7 @@ async function systemMail({ to, subject, text }) {
 }
 
 /* ---------- Pipeline et relances (voir pipeline.js) ---------- */
-const pipe = registerPipeline(app, { safe, file: DATA_PREFIX + 'pipeline.json', deliver, unsubscribed, identityOk, EMAIL_RE });
+const pipe = registerPipeline(app, { safe, file: DATA_PREFIX + 'pipeline.json', deliver, unsubscribed, identityOk, EMAIL_RE, journal });
 
 app.post('/api/send', safe(async (req, res) => {
   const to = String(req.body?.to || '').trim().toLowerCase(), subject = String(req.body?.subject || '').replace(/[\r\n]+/g, ' ').trim(), text = String(req.body?.text || '');

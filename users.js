@@ -30,7 +30,8 @@ export function genPassword(n = 14) {
 }
 const pwProblem = pw => String(pw || '').length < 10 ? 'le mot de passe doit faire au moins 10 caractères' : null;
 
-export function registerAuth(app, { file, hosted, isHttps, clientIp, esc, sendMail }) {
+export function registerAuth(app, { file, hosted, isHttps, clientIp, esc, sendMail, journal }) {
+  const note = (req, s, action, detail, ok = true, error = '') => journal?.log({ user: s?.user, name: s?.name, role: s?.role, ip: clientIp(req), action, detail, ok, error });
   const legacy = (process.env.CRM_PASSWORD || '').trim();
   const adminUser = (process.env.ADMIN_USER || '').trim().toLowerCase(), adminPass = (process.env.ADMIN_PASSWORD || '').trim();
   const adminOn = !!adminUser && !!adminPass;
@@ -77,6 +78,7 @@ input:focus{outline:none;border-color:#1d4ed8;box-shadow:0 0 0 3px rgba(29,78,21
     for (const [k, x] of sessions) if (x.exp < now) sessions.delete(k);
     const token = crypto.randomBytes(32).toString('hex');
     sessions.set(token, { ...s, exp: now + SESSION_MS });
+    if (req.path === '/login') note(req, s, 'Connexion', s.role === 'setup' ? 'avec CRM_PASSWORD (création de l\'administrateur)' : '');
     setCookie(req, res, token, SESSION_MS / 1000);
     res.redirect(s.role === 'setup' ? '/setup' : s.mustChange ? '/password' : '/');
   };
@@ -86,7 +88,7 @@ input:focus{outline:none;border-color:#1d4ed8;box-shadow:0 0 0 3px rgba(29,78,21
     const now = Date.now(), ip = clientIp(req);
     while (failures.length && now - failures[0].t > 15 * 60 * 1000) failures.shift();
     // Anti-essais en série : 8 échecs par adresse ou 40 au total sur 15 minutes bloquent les nouvelles tentatives.
-    if (failures.filter(f => f.ip === ip).length >= 8 || failures.length >= 40) return res.status(429).send(loginPage('Trop de tentatives. Réessaie dans un quart d\'heure.'));
+    if (failures.filter(f => f.ip === ip).length >= 8 || failures.length >= 40) { note(req, { user: String(req.body?.username || '').trim().toLowerCase().slice(0, 40) }, 'Connexion bloquée', 'trop de tentatives', false, 'trop de tentatives depuis cette adresse'); return res.status(429).send(loginPage('Trop de tentatives. Réessaie dans un quart d\'heure.')); }
     const user = String(req.body?.username || '').trim().toLowerCase(), pw = String(req.body?.password || '');
     if (adminOn && user && same(user, adminUser) && same(pw, adminPass)) return open(req, res, { user: adminUser, name: 'Administrateur', role: 'admin', env: true });
     const u = users[user];
@@ -94,9 +96,10 @@ input:focus{outline:none;border-color:#1d4ed8;box-shadow:0 0 0 3px rgba(29,78,21
     // CRM_PASSWORD : uniquement pour créer le premier administrateur, refusé dès qu'il existe.
     if (legacy && !user && !hasAdmin() && same(pw, legacy)) return open(req, res, { user: '', name: 'Création de l\'administrateur', role: 'setup', legacy: true });
     failures.push({ t: now, ip });
+    note(req, { user: user.slice(0, 40) || '(identifiant vide)' }, 'Connexion refusée', u?.disabled ? 'compte désactivé' : users[user] || (adminOn && user === adminUser) ? 'mauvais mot de passe' : 'identifiant inconnu', false, 'identifiant ou mot de passe incorrect');
     res.status(401).send(loginPage('Identifiant ou mot de passe incorrect.'));
   });
-  app.get('/logout', (req, res) => { sessions.delete(cookieOf(req, 'crm_session')); setCookie(req, res, '', 0); res.redirect('/login'); });
+  app.get('/logout', (req, res) => { const s = sessionOf(req); if (s) note(req, s, 'Déconnexion', ''); sessions.delete(cookieOf(req, 'crm_session')); setCookie(req, res, '', 0); res.redirect('/login'); });
 
   // Tout le reste est fermé tant qu'on n'est pas connecté ; un mot de passe provisoire doit d'abord être changé.
   app.use((req, res, next) => {
@@ -107,9 +110,11 @@ input:focus{outline:none;border-color:#1d4ed8;box-shadow:0 0 0 3px rgba(29,78,21
     if (s.role === 'setup' && (hasAdmin() || req.path !== '/setup')) { if (hasAdmin()) sessions.delete(cookieOf(req, 'crm_session')); return req.path.startsWith('/api/') ? res.status(403).json({ error: 'crée d\'abord le compte administrateur' }) : res.redirect(hasAdmin() ? '/login' : '/setup'); }
     if (s.mustChange && req.path !== '/password') return req.path.startsWith('/api/') ? res.status(403).json({ error: 'change d\'abord ton mot de passe provisoire' }) : res.redirect('/password');
     req.session = s;
-    if (s.role !== 'admin' && req.path.startsWith('/api/') && !USER_API.has(req.method + ' ' + req.path)) return res.status(403).json({ error: 'réservé aux administrateurs' });
+    if (s.role !== 'admin' && req.path.startsWith('/api/') && !USER_API.has(req.method + ' ' + req.path)) { if (req.method !== 'GET') note(req, s, 'Action refusée (réservée aux administrateurs)', req.method + ' ' + req.path, false, 'droits insuffisants'); return res.status(403).json({ error: 'réservé aux administrateurs' }); }
     next();
   });
+  // Journal : chaque action faite après la connexion est notée avec le compte qui l'a faite (voir journal.js).
+  if (journal) app.use(journal.middleware(clientIp));
 
   app.get('/password', (req, res) => {
     if (!users[req.session?.user]) return res.redirect('/'); // admin (variables d'environnement) ou mot de passe d'équipe : pas modifiable ici
@@ -124,6 +129,7 @@ input:focus{outline:none;border-color:#1d4ed8;box-shadow:0 0 0 3px rgba(29,78,21
     const bad = pwProblem(nx) || (nx === current ? 'le nouveau mot de passe doit être différent du provisoire' : null);
     if (bad) return res.status(400).send(passwordPage(s, bad.charAt(0).toUpperCase() + bad.slice(1) + '.'));
     Object.assign(u, hashPw(nx), { mustChange: false, changedAt: Date.now() }); save();
+    note(req, s, 'Mot de passe changé (par l\'utilisateur)', s.mustChange ? 'mot de passe provisoire remplacé' : '');
     revoke(s.user); // les autres sessions de ce compte sont fermées
     open(req, res, { user: s.user, name: u.name || s.user, role: u.role, mustChange: false });
   });
@@ -147,6 +153,7 @@ input:focus{outline:none;border-color:#1d4ed8;box-shadow:0 0 0 3px rgba(29,78,21
     if (pwProblem(nx)) return res.status(400).send(setupPage('Le mot de passe doit faire au moins 10 caractères.'));
     users[username] = { name: String(req.body?.name || '').trim().slice(0, 80), email: '', role: 'admin', ...hashPw(nx), mustChange: false, created: Date.now(), createdBy: 'création initiale' };
     save();
+    note(req, { user: username, name: users[username].name, role: 'admin' }, 'Compte administrateur créé (création initiale)', username);
     for (const [k, x] of sessions) if (x.legacy) sessions.delete(k); // les sessions ouvertes avec CRM_PASSWORD sont fermées : il ne sert plus
     open(req, res, { user: username, name: users[username].name || username, role: 'admin' });
   });
@@ -174,7 +181,16 @@ input:focus{outline:none;border-color:#1d4ed8;box-shadow:0 0 0 3px rgba(29,78,21
   }
 
   app.get('/api/admin/users', adminOnly, (req, res) => {
-    res.json({ users: Object.entries(users).map(([k, u]) => publicUser(k, u)).sort((a, b) => b.created - a.created), admin: { username: adminOn ? adminUser : '', fromEnv: true }, legacy: !!legacy, roles: ROLES });
+    const sum = journal ? journal.summary() : {};
+    const act = k => sum[k] ? { lastAction: sum[k].last, lastActionLabel: sum[k].lastAction, actions30: sum[k].count30 } : { lastAction: null, lastActionLabel: '', actions30: 0 };
+    res.json({ users: Object.entries(users).map(([k, u]) => ({ ...publicUser(k, u), ...act(k) })).sort((a, b) => b.created - a.created), admin: { username: adminOn ? adminUser : '', fromEnv: true, ...(adminOn ? act(adminUser) : {}) }, legacy: !!legacy, roles: ROLES });
+  });
+  // Journal des actions : qui a fait quoi (filtres : compte, type d'action, texte, période, échecs seulement).
+  app.get('/api/admin/journal', adminOnly, (req, res) => {
+    if (!journal) return res.json({ items: [], actions: [], accounts: [], days: 0 });
+    const q = req.query || {};
+    res.json({ items: journal.list({ user: String(q.user || ''), action: String(q.action || ''), q: String(q.q || '').slice(0, 100), days: +q.days || 30, limit: +q.limit || 500, failed: q.failed === '1' }),
+      actions: journal.actions(), accounts: journal.accounts(), days: journal.days });
   });
   app.post('/api/admin/users', adminOnly, async (req, res, next) => {
     try {

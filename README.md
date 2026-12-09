@@ -57,6 +57,15 @@ Chaque envoi (premier message et relances) passe par `antispam.js` :
 
 L'état (compteurs, rebonds, pause) est gardé dans `envois.json`, la clé des liens de désinscription dans `cle-desinscription.txt` (dans `DATA_DIR` s'il est défini, jamais publiés sur Git).
 
+## Journal des actions des comptes
+
+La page **Réglages** (administrateurs) affiche le **journal des actions** : pour chaque compte, la date, l'action, le détail, le résultat (réussi ou échec, avec le message d'erreur) et l'adresse IP.
+
+- Actions notées : connexions (réussies, refusées, bloquées), déconnexions, changements de mot de passe, recherches de sociétés et de RSSI, projets et certifications, scans d'offres, vérifications (sociétés, emails, téléphones), envois d'emails (destinataire et objet), relances (manuelles et automatiques, ces dernières au nom de « système »), désinscriptions, pipeline (statut, note, retrait, réglages), reprise des envois après une pause anti-spam, gestion des comptes (création, mot de passe, désactivation, rôle, suppression), et les tentatives refusées d'un utilisateur sur une fonction réservée aux administrateurs.
+- Jamais de mot de passe ni de contenu de message. Les simples consultations ne sont pas notées.
+- Filtres par compte, type d'action, période (24 h à 12 mois), texte (adresse, société, IP) et « échecs et refus seulement » ; export CSV. Le tableau des utilisateurs montre la dernière action de chacun et son nombre d'actions sur 30 jours, avec un bouton « Voir ses actions ».
+- Fichier `journal.jsonl` (dans `DATA_DIR`), conservé `JOURNAL_DAYS` jours (365 par défaut), jamais publié sur Git.
+
 ## Partage et mot de passe
 
 - **Comptes et rôles** : l'outil demande un identifiant et un mot de passe avant d'afficher quoi que ce soit.

@@ -18,7 +18,7 @@ const DEFAULTS = {
   s2: { subject: 'Re: {objet}', body: "Bonjour {prenom},\n\nDernier message de ma part : si le recrutement d'un alternant en cybersécurité n'est pas d'actualité chez {entreprise}, je ne vous relancerai plus.\n\nDans le cas contraire, une simple réponse suffit et je vous envoie quelques profils.\n\nBien cordialement,\n[Prénom Nom]" },
 };
 
-export function registerPipeline(app, { safe, file, deliver, unsubscribed, identityOk, EMAIL_RE }) {
+export function registerPipeline(app, { safe, file, deliver, unsubscribed, identityOk, EMAIL_RE, journal }) {
   const load = () => {
     try {
       const j = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -104,6 +104,7 @@ export function registerPipeline(app, { safe, file, deliver, unsubscribed, ident
       await new Promise(res => setTimeout(res, db.settings.spacing * 1000));
     }
     lastRun = { at: Date.now(), ok, ko, stop };
+    if ((ok || ko) && journal) journal.log({ user: 'système', name: 'Relances automatiques', role: 'système', action: 'Relances automatiques', detail: ok + ' envoyée(s), ' + ko + ' échec(s)' + (due.length ? ' : ' + due.slice(0, 5).map(c => c.email).join(', ') + (due.length > 5 ? '…' : '') : ''), ok: !stop, error: stop });
     if (ok || ko) console.log(`  Relances automatiques : ${ok} envoyée(s), ${ko} échec(s)${stop ? ' — arrêt : ' + stop : ''}`);
     running = false;
   }

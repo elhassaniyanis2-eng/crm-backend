@@ -26,3 +26,4 @@ lien-partage.txt
 render.yaml
 crm-verif-envoi*.tar*
 *.pem
+journal.jsonl*
