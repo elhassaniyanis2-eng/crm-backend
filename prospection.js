@@ -506,7 +506,7 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
 
   // Recherche par les offres d'alternance publiées (LinkedIn, et France Travail si ses clés sont présentes), puis contrôle de chaque société dans l'annuaire.
   app.post('/api/prospects/recruiting', safe(async (req, res) => {
-    if (!searchProvider() && !ftReady()) return res.status(400).json({ error: 'Recherche des offres LinkedIn désactivée : ajoute TAVILY_API_KEY (gratuit sur app.tavily.com) ou SERPER_API_KEY / BRAVE_API_KEY' });
+    if (!searchProvider() && !ftReady()) return res.status(400).json({ error: 'Recherche des offres LinkedIn désactivée : ajoute FIRECRAWL_API_KEY ou TAVILY_API_KEY (gratuit sur app.tavily.com) ou SERPER_API_KEY / BRAVE_API_KEY' });
     const b = req.body || {}, deps = depList(b.deps), kws = kwList(b.keywords).length ? kwList(b.keywords) : ['cybersécurité'];
     const place = String(b.city || '').replace(/\(.*?\)/g, '').trim() || REGIONS[b.region] || '';
     const parts = await Promise.allSettled([searchProvider() ? linkedinOffers(kws, place) : Promise.resolve([]), ftReady() ? ftOffers(kws, deps) : Promise.resolve([])]);
@@ -549,7 +549,18 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
   // Outil Tavily en ligne de commande, connecté par « tvly login » (connexion OAuth gardée par Tavily, aucune clé à saisir).
   const tvlyBin = () => [env('TVLY_BIN'), os.homedir() + '/.tavily-cli/node_modules/.bin/tvly', '/usr/local/bin/tvly', '/opt/homebrew/bin/tvly'].find(b => b && fs.existsSync(b)) || '';
   const tvlyReady = () => !!tvlyBin() && fs.existsSync(os.homedir() + '/.tavily/config.json');
+  // Firecrawl (https://www.firecrawl.dev) : API de recherche web v2, clé du type fc-…
+  // Renvoie { ok, status, results: [{ title, url, description }] }.
+  async function firecrawlSearch(query, domains = [], limit = 10) {
+    const r = await fetchJson('https://api.firecrawl.dev/v2/search', { method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + env('FIRECRAWL_API_KEY') },
+      body: JSON.stringify({ query, limit: Math.min(100, Math.max(1, limit)), sources: [{ type: 'web' }], country: 'FR', location: 'France', ...(domains.length ? { includeDomains: domains } : {}) }) }, 30000);
+    const d = r.json?.data;
+    const rows = Array.isArray(d) ? d : (d?.web || []); // v2 : data.web ; ancienne v1 : data = liste
+    return { ok: r.ok && r.json?.success !== false, status: r.status, results: rows.map(x => ({ title: x.title || x.metadata?.title || '', url: x.url || x.metadata?.sourceURL || '', description: x.description || x.metadata?.description || '' })) };
+  }
   const SEARCH = [
+    { id: 'firecrawl', label: 'Firecrawl', ready: () => !!env('FIRECRAWL_API_KEY') },
     { id: 'tavily', label: 'Tavily', ready: () => !!env('TAVILY_API_KEY') },
     { id: 'tvly', label: 'Tavily (connexion tvly)', ready: tvlyReady },
     { id: 'serper', label: 'Serper (Google)', ready: () => !!env('SERPER_API_KEY') },
@@ -566,9 +577,18 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
     const tq = [`${label} CISO site:linkedin.com/in`, `${label} RSSI site:linkedin.com/in`];
     const tvlyResults = j => (Array.isArray(j) ? j : [j]).flatMap(x => x?.results || []).map(x => ({ title: x.title, url: x.url, description: x.content || '' }));
     const refused = r => r.status === 401 || r.status === 403 ? { error: 'clé ' + p.label + ' refusée (vérifie la clé dans .env)' }
-      : r.status === 429 || r.status === 432 ? { error: 'quota ' + p.label + ' atteint (réessaie plus tard ou le mois prochain)' }
+      : r.status === 402 || r.status === 429 || r.status === 432 ? { error: 'quota ' + p.label + ' atteint (réessaie plus tard ou le mois prochain)' }
       : !r.ok ? { error: 'recherche ' + p.label + ' indisponible (erreur ' + r.status + ')' } : null;
     let r;
+    if (p.id === 'firecrawl') {
+      const all = [];
+      for (const query of tq) {
+        r = await firecrawlSearch(query, ['linkedin.com'], 10);
+        const bad = refused(r); if (bad) return bad;
+        all.push(...r.results);
+      }
+      return { provider: p.label, results: all };
+    }
     if (p.id === 'tavily') {
       const all = [];
       for (const query of tq) {
@@ -608,10 +628,15 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
   // Recherche web générique (une requête, limitée à une liste de sites) avec le service configuré.
   async function searchRaw(query, domains, max = 20) {
     const p = searchProvider();
-    if (!p) return { error: 'aucun service de recherche web configuré (TAVILY_API_KEY, SERPER_API_KEY, BRAVE_API_KEY ou SEARXNG_URL)' };
+    if (!p) return { error: 'aucun service de recherche web configuré (FIRECRAWL_API_KEY, TAVILY_API_KEY, SERPER_API_KEY, BRAVE_API_KEY ou SEARXNG_URL)' };
     const norm1 = x => ({ title: x.title || '', url: x.url || x.link || '', description: x.content || x.snippet || x.description || '', date: x.published_date || x.publishedDate || x.date || x.page_age || '' });
     const siteQ = domains.length ? query + ' (' + domains.map(d => 'site:' + d).join(' OR ') + ')' : query;
     let r;
+    if (p.id === 'firecrawl') {
+      r = await firecrawlSearch(query, domains, max);
+      if (r.status === 402 || r.status === 429) return { error: 'quota Firecrawl atteint (crédits épuisés)' };
+      return r.ok ? { provider: p.label, results: r.results.map(norm1) } : { error: 'recherche Firecrawl indisponible (erreur ' + r.status + ')' };
+    }
     if (p.id === 'tavily') {
       r = await fetchJson('https://api.tavily.com/search', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + env('TAVILY_API_KEY') },
         body: JSON.stringify({ api_key: env('TAVILY_API_KEY'), query, max_results: max, search_depth: 'basic', ...(domains.length ? { include_domains: domains } : {}) }) }, 15000);
@@ -679,7 +704,7 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
   app.post('/api/prospects/jobs', safe(async (req, res) => {
     const b = req.body || {};
     if (!b.name) return res.status(400).json({ error: 'nom de société manquant' });
-    if (!searchProvider()) return res.status(400).json({ error: 'Scan des sites d\'emploi désactivé : ajoute TAVILY_API_KEY (gratuit sur app.tavily.com) ou SERPER_API_KEY / BRAVE_API_KEY' });
+    if (!searchProvider()) return res.status(400).json({ error: 'Scan des sites d\'emploi désactivé : ajoute FIRECRAWL_API_KEY ou TAVILY_API_KEY (gratuit sur app.tavily.com) ou SERPER_API_KEY / BRAVE_API_KEY' });
     res.json(await webJobs(String(b.name).slice(0, 120), String(b.sigle || '').slice(0, 40), kwList(b.keywords)));
   }));
 
@@ -736,7 +761,7 @@ export function registerProspection(app, { cached, apiSlot, safe, smtpProbe, EFF
   app.post('/api/prospects/projects', safe(async (req, res) => {
     const b = req.body || {};
     if (!b.name) return res.status(400).json({ error: 'nom de société manquant' });
-    if (!searchProvider()) return res.status(400).json({ error: 'Recherche web désactivée : ajoute TAVILY_API_KEY (gratuit sur app.tavily.com) ou SERPER_API_KEY / BRAVE_API_KEY' });
+    if (!searchProvider()) return res.status(400).json({ error: 'Recherche web désactivée : ajoute FIRECRAWL_API_KEY ou TAVILY_API_KEY (gratuit sur app.tavily.com) ou SERPER_API_KEY / BRAVE_API_KEY' });
     res.json(await webProjects(String(b.name).slice(0, 120), String(b.sigle || '').slice(0, 40)));
   }));
 
