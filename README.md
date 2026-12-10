@@ -64,7 +64,16 @@ La page **Réglages** (administrateurs) affiche le **journal des actions** : pou
 - Actions notées : connexions (réussies, refusées, bloquées), déconnexions, changements de mot de passe, recherches de sociétés et de RSSI, projets et certifications, scans d'offres, vérifications (sociétés, emails, téléphones), envois d'emails (destinataire et objet), relances (manuelles et automatiques, ces dernières au nom de « système »), désinscriptions, pipeline (statut, note, retrait, réglages), reprise des envois après une pause anti-spam, gestion des comptes (création, mot de passe, désactivation, rôle, suppression), et les tentatives refusées d'un utilisateur sur une fonction réservée aux administrateurs.
 - Jamais de mot de passe ni de contenu de message. Les simples consultations ne sont pas notées.
 - Filtres par compte, type d'action, période (24 h à 12 mois), texte (adresse, société, IP) et « échecs et refus seulement » ; export CSV. Le tableau des utilisateurs montre la dernière action de chacun et son nombre d'actions sur 30 jours, avec un bouton « Voir ses actions ».
-- Fichier `journal.jsonl` (dans `DATA_DIR`), conservé `JOURNAL_DAYS` jours (365 par défaut), jamais publié sur Git.
+- Fichier `journal.jsonl` (dans `DATA_DIR`), conservé `JOURNAL_DAYS` jours (180 par défaut), jamais publié sur Git.
+
+## Sécurité
+
+- **Connexion** : 5 échecs pour un même compte depuis une même adresse bloquent ce couple (1 min, puis 2, 4… jusqu'à 60 min) ; 20 échecs depuis une adresse bloquent cette adresse 15 min ; chaque échec récent sur un compte ralentit les réponses (jusqu'à 5 s). Aucun blocage global : un attaquant ne peut pas fermer le CRM aux autres. L'adresse du visiteur n'est lue dans un en-tête que derrière un relais de confiance (Cloudflare sur Render, ou la dernière adresse ajoutée par un tunnel local).
+- **Sessions** : cookie `HttpOnly`, `SameSite=Strict`, `Secure` en https ; 12 h au maximum et déconnexion après 2 h d'inactivité (`SESSION_IDLE_MIN`). Un lien « déconnexion » venu d'un autre site demande confirmation.
+- **Rôles** : un simple utilisateur n'a accès qu'à la recherche de sociétés et de RSSI, avec un quota de 300 recherches par jour (`USER_DAILY_SEARCHES`).
+- **En-têtes** : politique de sécurité du contenu stricte (aucun script en ligne ni externe : le code est dans `public/app.js` et `private/admin.js`, ce dernier réservé aux administrateurs), HSTS en https, `Permissions-Policy`, `X-Frame-Options`, `nosniff`.
+- **Données affichées** : tout est échappé ; les liens vers l'extérieur sont limités à http(s) ; les exports CSV neutralisent les formules (=, +, -, @).
+- **Dépendances** : `npm audit` sans vulnérabilité connue (nodemailer 10).
 
 ## Partage et mot de passe
 

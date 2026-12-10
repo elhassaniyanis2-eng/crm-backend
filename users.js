@@ -10,6 +10,7 @@ import crypto from 'node:crypto';
 import express from 'express';
 
 const SESSION_MS = 12 * 60 * 60 * 1000;
+const IDLE_MS = (Number(process.env.SESSION_IDLE_MIN) || 120) * 60 * 1000; // déconnexion après 2 h sans activité
 const USER_RE = /^[a-z0-9][a-z0-9._-]{2,39}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const ROLES = { user: 'Utilisateur (recherche des RSSI)', admin: 'Administrateur (tout le CRM)' };
@@ -18,6 +19,10 @@ const ROLES = { user: 'Utilisateur (recherche des RSSI)', admin: 'Administrateur
 const USER_API = new Set(['GET /api/config', 'GET /api/me', 'GET /api/prospects/sectors', 'GET /api/prospects/regions', 'GET /api/prospects/cities',
   'POST /api/prospects/search', 'POST /api/rssi', 'POST /api/prospects/projects']);
 
+// Recherches coûteuses (services externes) : quota quotidien par simple utilisateur (USER_DAILY_SEARCHES, 300 par défaut).
+const COSTLY = new Set(['POST /api/prospects/search', 'POST /api/rssi', 'POST /api/prospects/projects']);
+const USER_QUOTA = Number(process.env.USER_DAILY_SEARCHES) || 300;
+const quota = new Map(); // compte|jour -> nombre de recherches
 const sha = s => crypto.createHash('sha256').update(String(s)).digest();
 const same = (a, b) => crypto.timingSafeEqual(sha(a), sha(b));
 const hashPw = (pw, salt = crypto.randomBytes(16).toString('hex')) => ({ salt, hash: crypto.scryptSync(String(pw), salt, 64).toString('hex') });
@@ -48,9 +53,23 @@ export function registerAuth(app, { file, hosted, isHttps, clientIp, esc, sendMa
   }
 
   const sessions = new Map(); // jeton -> { exp, user, name, role, mustChange }
-  const failures = [];
+  /* Anti-essais en série, sans blocage global (un attaquant ne doit pas pouvoir fermer le CRM à tout le monde) :
+     - par adresse IP : 20 échecs en 15 min bloquent cette adresse ;
+     - par compte + adresse : 5 échecs bloquent ce couple, de 1 min puis 2, 4, 8… jusqu'à 60 min ;
+     - par compte, toutes adresses confondues : chaque échec récent ajoute un délai de réponse (jusqu'à 5 s), sans bloquer le vrai titulaire. */
+  const failures = []; // { t, ip, user }
+  const locks = new Map(); // compte|ip -> { until, level }
+  const WIN = 15 * 60 * 1000;
+  const recent = (now, f) => failures.filter(x => now - x.t < WIN && f(x)).length;
+  const lockOf = k => { const l = locks.get(k); return l && l.until > Date.now() ? l : null; };
   const cookieOf = (req, name) => (req.headers.cookie || '').split(';').map(c => c.trim().split('=')).find(c => c[0] === name)?.[1] || '';
-  const sessionOf = req => { const s = sessions.get(cookieOf(req, 'crm_session')); return s && s.exp > Date.now() ? s : null; };
+  const sessionOf = req => {
+    const k = cookieOf(req, 'crm_session'), s = sessions.get(k), now = Date.now();
+    if (!s) return null;
+    if (s.exp <= now || now - (s.seen || 0) > IDLE_MS) { sessions.delete(k); return null; } // expirée ou inactive trop longtemps
+    s.seen = now;
+    return s;
+  };
   const revoke = user => { for (const [k, s] of sessions) if (s.user === user) sessions.delete(k); };
   const publicUser = (k, u) => ({ username: k, name: u.name || '', email: u.email || '', role: u.role, roleLabel: ROLES[u.role] || u.role, created: u.created, createdBy: u.createdBy || '', lastLogin: u.lastLogin || null, mustChange: !!u.mustChange, disabled: !!u.disabled });
 
@@ -77,29 +96,51 @@ input:focus{outline:none;border-color:#0071e3;box-shadow:0 0 0 4px rgba(0,113,22
     const now = Date.now();
     for (const [k, x] of sessions) if (x.exp < now) sessions.delete(k);
     const token = crypto.randomBytes(32).toString('hex');
-    sessions.set(token, { ...s, exp: now + SESSION_MS });
+    sessions.set(token, { ...s, exp: now + SESSION_MS, seen: now });
     if (req.path === '/login') note(req, s, 'Connexion', s.role === 'setup' ? 'avec CRM_PASSWORD (création de l\'administrateur)' : '');
     setCookie(req, res, token, SESSION_MS / 1000);
     res.redirect(s.role === 'setup' ? '/setup' : s.mustChange ? '/password' : '/');
   };
 
   app.get('/login', (req, res) => (!enabled() || sessionOf(req) ? res.redirect('/') : res.send(loginPage(''))));
-  app.post('/login', express.urlencoded({ extended: false, limit: '2kb' }), (req, res) => {
+  app.post('/login', express.urlencoded({ extended: false, limit: '2kb' }), async (req, res) => {
     const now = Date.now(), ip = clientIp(req);
-    while (failures.length && now - failures[0].t > 15 * 60 * 1000) failures.shift();
-    // Anti-essais en série : 8 échecs par adresse ou 40 au total sur 15 minutes bloquent les nouvelles tentatives.
-    if (failures.filter(f => f.ip === ip).length >= 8 || failures.length >= 40) { note(req, { user: String(req.body?.username || '').trim().toLowerCase().slice(0, 40) }, 'Connexion bloquée', 'trop de tentatives', false, 'trop de tentatives depuis cette adresse'); return res.status(429).send(loginPage('Trop de tentatives. Réessaie dans un quart d\'heure.')); }
-    const user = String(req.body?.username || '').trim().toLowerCase(), pw = String(req.body?.password || '');
-    if (adminOn && user && same(user, adminUser) && same(pw, adminPass)) return open(req, res, { user: adminUser, name: 'Administrateur', role: 'admin', env: true });
+    while (failures.length && now - failures[0].t > WIN) failures.shift();
+    if (failures.length > 5000) failures.splice(0, failures.length - 5000);
+    const user = String(req.body?.username || '').trim().toLowerCase().slice(0, 60), pw = String(req.body?.password || '');
+    const pair = user + '|' + ip;
+    const lock = lockOf(pair);
+    if (recent(now, f => f.ip === ip) >= 20 || lock) {
+      note(req, { user: user || '(identifiant vide)' }, 'Connexion bloquée', lock ? 'trop d\'échecs pour ce compte depuis cette adresse' : 'trop d\'échecs depuis cette adresse', false, 'trop de tentatives');
+      const mins = lock ? Math.ceil((lock.until - now) / 60000) : 15;
+      return res.status(429).send(loginPage('Trop de tentatives. Réessaie dans ' + mins + ' minute' + (mins > 1 ? 's' : '') + '.'));
+    }
+    // Ralentissement par compte : rend la force brute très lente, même répartie sur beaucoup d'adresses.
+    const slow = Math.min(5000, recent(now, f => f.user === user) * 500);
+    if (slow) await new Promise(r => setTimeout(r, slow));
+    const ok = s => { failures.splice(0, failures.length, ...failures.filter(f => !(f.user === user && f.ip === ip))); locks.delete(pair); return open(req, res, s); };
+    if (adminOn && user && same(user, adminUser) && same(pw, adminPass)) return ok({ user: adminUser, name: 'Administrateur', role: 'admin', env: true });
     const u = users[user];
-    if (u && !u.disabled && checkPw(pw, u)) { u.lastLogin = now; save(); return open(req, res, { user, name: u.name || user, role: u.role, mustChange: !!u.mustChange }); }
+    if (u && !u.disabled && checkPw(pw, u)) { u.lastLogin = now; save(); return ok({ user, name: u.name || user, role: u.role, mustChange: !!u.mustChange }); }
     // CRM_PASSWORD : uniquement pour créer le premier administrateur, refusé dès qu'il existe.
-    if (legacy && !user && !hasAdmin() && same(pw, legacy)) return open(req, res, { user: '', name: 'Création de l\'administrateur', role: 'setup', legacy: true });
-    failures.push({ t: now, ip });
-    note(req, { user: user.slice(0, 40) || '(identifiant vide)' }, 'Connexion refusée', u?.disabled ? 'compte désactivé' : users[user] || (adminOn && user === adminUser) ? 'mauvais mot de passe' : 'identifiant inconnu', false, 'identifiant ou mot de passe incorrect');
+    if (legacy && !user && !hasAdmin() && same(pw, legacy)) return ok({ user: '', name: 'Création de l\'administrateur', role: 'setup', legacy: true });
+    failures.push({ t: now, ip, user });
+    if (recent(now, f => f.user === user && f.ip === ip) >= 5) {
+      const prev = locks.get(pair), level = prev ? Math.min(prev.level + 1, 6) : 0;
+      locks.set(pair, { until: now + Math.min(60, 2 ** level) * 60000, level });
+      if (locks.size > 5000) for (const [k, l] of locks) if (l.until < now) locks.delete(k);
+    }
+    note(req, { user: user || '(identifiant vide)' }, 'Connexion refusée', u?.disabled ? 'compte désactivé' : users[user] || (adminOn && user === adminUser) ? 'mauvais mot de passe' : 'identifiant inconnu', false, 'identifiant ou mot de passe incorrect');
     res.status(401).send(loginPage('Identifiant ou mot de passe incorrect.'));
   });
-  app.get('/logout', (req, res) => { const s = sessionOf(req); if (s) note(req, s, 'Déconnexion', ''); sessions.delete(cookieOf(req, 'crm_session')); setCookie(req, res, '', 0); res.redirect('/login'); });
+  // Déconnexion : depuis le CRM lui-même (lien du menu) ; un lien venu d'un autre site n'affiche qu'une confirmation.
+  const logout = (req, res) => { const s = sessionOf(req); if (s) note(req, s, 'Déconnexion', ''); sessions.delete(cookieOf(req, 'crm_session')); setCookie(req, res, '', 0); res.redirect('/login'); };
+  app.get('/logout', (req, res) => {
+    const site = String(req.headers['sec-fetch-site'] || '');
+    if (site && site !== 'same-origin' && site !== 'none') return res.send(page('Se déconnecter', 'Confirme la déconnexion du CRM.', '<form method="post" action="/logout">%HEAD%<button type="submit">Se déconnecter</button></form>', ''));
+    logout(req, res);
+  });
+  app.post('/logout', express.urlencoded({ extended: false, limit: '1kb' }), logout);
 
   // Tout le reste est fermé tant qu'on n'est pas connecté ; un mot de passe provisoire doit d'abord être changé.
   app.use((req, res, next) => {
@@ -111,6 +152,13 @@ input:focus{outline:none;border-color:#0071e3;box-shadow:0 0 0 4px rgba(0,113,22
     if (s.mustChange && req.path !== '/password') return req.path.startsWith('/api/') ? res.status(403).json({ error: 'change d\'abord ton mot de passe provisoire' }) : res.redirect('/password');
     req.session = s;
     if (s.role !== 'admin' && req.path.startsWith('/api/') && !USER_API.has(req.method + ' ' + req.path)) { if (req.method !== 'GET') note(req, s, 'Action refusée (réservée aux administrateurs)', req.method + ' ' + req.path, false, 'droits insuffisants'); return res.status(403).json({ error: 'réservé aux administrateurs' }); }
+    // Quota quotidien par utilisateur sur les recherches coûteuses (annuaire, recherche web, Tavily) : un compte ne peut pas épuiser les quotas de tous.
+    if (s.role !== 'admin' && COSTLY.has(req.method + ' ' + req.path)) {
+      const day = new Date().toISOString().slice(0, 10), k = s.user + '|' + day, n = (quota.get(k) || 0) + 1;
+      if (quota.size > 2000) for (const key of quota.keys()) if (!key.endsWith(day)) quota.delete(key);
+      if (n > USER_QUOTA) { if (n === USER_QUOTA + 1) note(req, s, 'Quota de recherches atteint', USER_QUOTA + ' recherches aujourd\'hui', false, 'quota quotidien atteint'); return res.status(429).json({ error: 'Quota du jour atteint (' + USER_QUOTA + ' recherches) : reprise demain, ou demande à un administrateur' }); }
+      quota.set(k, n);
+    }
     next();
   });
   // Journal : chaque action faite après la connexion est notée avec le compte qui l'a faite (voir journal.js).
@@ -172,6 +220,7 @@ input:focus{outline:none;border-color:#0071e3;box-shadow:0 0 0 4px rgba(0,113,22
     next();
   };
   app.get(['/admin', '/admin.html'], adminOnly, (req, res) => { res.set('Cache-Control', 'no-cache'); res.sendFile('admin.html', { root: 'private' }); });
+  app.get('/admin.js', adminOnly, (req, res) => { res.set('Cache-Control', 'no-cache'); res.type('js').sendFile('admin.js', { root: 'private' }); });
 
   // Message envoyé à un utilisateur avec ses identifiants.
   async function mailCredentials(req, u, username, password, reset) {

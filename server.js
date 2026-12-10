@@ -15,9 +15,17 @@ import { registerAuth } from './users.js'; // version complète : distingue mobi
 
 const app = express();
 app.disable('x-powered-by');
-// En-têtes de sécurité : la page ne peut pas être affichée dans une autre page, ni mal interprétée par le navigateur.
+// En-têtes de sécurité :
+// - CSP : seuls les scripts du CRM lui-même s'exécutent (aucun script en ligne ni venu d'ailleurs), formulaires vers le CRM seulement,
+//   seule la carte OpenStreetMap peut être intégrée ; la page ne peut pas être affichée dans une autre page.
+// - HSTS (en https) : le navigateur n'utilise plus que https pour ce site.
+// - Permissions-Policy : ni caméra, ni micro, ni localisation, ni paiement.
+const CSP = ["default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data:", "font-src 'self'", "connect-src 'self'",
+  "frame-src https://www.openstreetmap.org", "form-action 'self'", "frame-ancestors 'none'", "base-uri 'none'", "object-src 'none'"].join('; ');
 app.use((req, res, next) => {
-  res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer' });
+  res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': CSP,
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()', 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Resource-Policy': 'same-origin' });
+  if (isHttps(req)) res.set('Strict-Transport-Security', 'max-age=31536000');
   next();
 });
 app.use(express.json({ limit: '2mb' }));
@@ -28,13 +36,18 @@ const safe = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch
 // Administrateur : ADMIN_USER et ADMIN_PASSWORD. Utilisateurs : créés depuis /admin. CRM_PASSWORD : mot de passe d'équipe (facultatif).
 // Hébergé en ligne (Render ou HOSTED=true), l'outil refuse de démarrer sans accès protégé.
 const HOSTED = !!process.env.RENDER || String(process.env.HOSTED).toLowerCase() === 'true';
-// Derrière un tunnel (ngrok, Cloudflare, Pinggy) la connexion arrive de la machine elle-même : l'adresse du visiteur
-// est alors dans un en-tête ajouté par le tunnel. Hors tunnel, on ne fait jamais confiance à ces en-têtes.
+// Adresse du visiteur (limites de connexion, journal). On ne croit un en-tête que s'il est posé par un relais de confiance :
+// - Render passe par Cloudflare, qui écrase toujours CF-Connecting-IP avec la vraie adresse (un visiteur ne peut pas la falsifier) ;
+// - derrière un tunnel local (ngrok, Pinggy, cloudflared), la connexion arrive de la machine elle-même : on prend la DERNIÈRE adresse
+//   de X-Forwarded-For, ajoutée par le tunnel. CF-Connecting-IP y est ignoré : ngrok le transmet tel quel, un visiteur pourrait l'inventer.
+// Hors relais, on ne fait jamais confiance à ces en-têtes.
 const clientIp = req => {
   const direct = String(req.socket.remoteAddress || '');
-  if (!HOSTED && !/^(::1|127\.|::ffff:127\.)/.test(direct)) return direct; // hébergé : la connexion passe toujours par le relais de l'hébergeur
-  const fwd = String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || '').split(',').map(x => x.trim()).filter(Boolean).pop();
-  return fwd || direct;
+  const local = /^(::1|127\.|::ffff:127\.)/.test(direct);
+  if (!HOSTED && !local) return direct;
+  const last = h => String(req.headers[h] || '').split(',').map(x => x.trim()).filter(Boolean).pop() || '';
+  if (process.env.RENDER || String(process.env.TRUST_CF_IP).toLowerCase() === 'true') return last('cf-connecting-ip') || last('x-forwarded-for') || direct;
+  return last('x-forwarded-for') || direct;
 };
 const isHttps = req => req.secure || String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https';
 const esc = s => String(s || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));

@@ -2,13 +2,13 @@
    Chaque action d'un compte (connexion, recherche, vérification, envoi, relance, désinscription, gestion des comptes…)
    est enregistrée avec la date, le compte, l'adresse IP, le détail utile et le résultat.
    Jamais de mot de passe ni de contenu de message : seulement le destinataire et l'objet d'un email.
-   Fichier journal.jsonl (une ligne par action, dans DATA_DIR), conservé JOURNAL_DAYS jours (365 par défaut), jamais publié sur Git.
+   Fichier journal.jsonl (une ligne par action, dans DATA_DIR), conservé JOURNAL_DAYS jours (180 par défaut), jamais publié sur Git.
    Consultable par les administrateurs dans Réglages. */
 import fs from 'node:fs';
 
 const MAX = 50000; // actions gardées au plus
 
-export function createJournal({ file, days = Number(process.env.JOURNAL_DAYS) || 365 }) {
+export function createJournal({ file, days = Number(process.env.JOURNAL_DAYS) || 180 }) {
   const keepMs = days * 864e5;
   let items = [];
   try {
