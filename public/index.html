@@ -254,6 +254,22 @@
   .toast.ok:before,.toast.bad:before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:8px;vertical-align:1px;}
   .toast.ok:before{background:#34c759;} .toast.bad:before{background:#ff453a;}
   @media(max-width:600px){.card{padding:22px 18px;border-radius:16px;}.intro{padding:34px 0 8px;}.wrap{padding:0 14px 72px;}h2{font-size:19px;}}
+
+  /* --- simplicité : guide, filtres repliés, menu d'actions, étape suivante --- */
+  .guide{list-style:none;display:flex;justify-content:center;gap:10px;flex-wrap:wrap;padding:0;margin:22px 0 0;}
+  .guide a{display:flex;align-items:center;gap:10px;padding:10px 18px 10px 10px;border-radius:980px;background:#fff;box-shadow:var(--shadow);color:var(--ink);text-decoration:none;font-weight:500;transition:transform .15s,box-shadow .15s;}
+  .guide a:hover{transform:translateY(-1px);box-shadow:0 4px 18px rgba(0,0,0,.08);}
+  .guide b{width:28px;height:28px;border-radius:50%;background:var(--brand);color:#fff;display:grid;place-items:center;font-size:13px;font-weight:600;}
+  .guide a.off{opacity:.45;pointer-events:none;} .guide a.off b{background:#c7c7cc;}
+  #prosCard>.pgrid{grid-template-columns:repeat(4,minmax(0,1fr));} @media(max-width:900px){#prosCard>.pgrid{grid-template-columns:1fr 1fr;}} @media(max-width:520px){#prosCard>.pgrid{grid-template-columns:1fr;}}
+  #pMoreF{margin-top:14px;} #pMoreF .pgrid{margin-top:6px;}
+  details.more{position:relative;} details.more summary{list-style:none;cursor:pointer;} details.more summary::-webkit-details-marker{display:none;}
+  details.more summary:after{content:" ▾";}
+  details.more .menu{position:absolute;right:0;top:calc(100% + 6px);z-index:15;background:#fff;border-radius:14px;box-shadow:0 12px 36px rgba(0,0,0,.16),0 0 0 1px var(--line);padding:6px;display:flex;flex-direction:column;gap:4px;min-width:230px;}
+  details.more .menu .btn{background:transparent;text-align:left;border-radius:9px;} details.more .menu .btn:hover{background:var(--soft);}
+  .nextbar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;justify-content:space-between;padding:14px 18px;margin:0 0 14px;border-radius:14px;background:var(--brand-soft);color:var(--ink);font-weight:500;}
+  .tpls{display:flex;gap:8px;flex-wrap:wrap;align-items:center;}
+  #pasteBox{margin-top:14px;}
 </style>
 </head>
 <body>
@@ -275,24 +291,30 @@
 
 <div class="wrap">
   <header class="intro">
-    <h2 class="intro-title">Prospection. Vérification. Envoi.</h2>
-    <p class="intro-sub">Trouve les bons contacts, contrôle chaque ligne, puis écris-leur au bon rythme.</p>
+    <h2 class="intro-title">Trois étapes, c'est tout.</h2>
+    <ol class="guide">
+      <li><a href="#prosCard"><b>1</b><span>Trouver des sociétés</span></a></li>
+      <li class="adm"><a href="#todoCard" data-need="todoCard"><b>2</b><span>Vérifier les contacts</span></a></li>
+      <li class="adm"><a href="#sendCard" data-need="sendCard"><b>3</b><span>Leur écrire</span></a></li>
+    </ol>
   </header>
   <div class="warnbox hidden" id="offline" style="margin:20px 0 0">Cette page est un simple aperçu du fichier : la vérification et l'envoi ne peuvent pas fonctionner ici. Ouvre le CRM à l'adresse <a href="http://localhost:3000">http://localhost:3000</a> (ou double-clique sur « Lancer CRM.command »).</div>
   <section class="card" id="prosCard">
-    <h2><span class="step">0</span>Trouver des prospects RSSI<span class="count hidden" id="pCount"></span></h2>
+    <h2><span class="step">1</span>Trouver des sociétés<span class="count hidden" id="pCount"></span></h2>
     <div class="seg adm" id="pMode"><button data-p="registre" class="on">Par secteur et chiffre d'affaires</button><button data-p="recrute">Entreprises qui recrutent en alternance (LinkedIn)</button></div>
     <div class="pgrid">
       <label>Secteur<select id="pSector"></select></label>
       <label>Région<select id="pRegion"><option value="">Toute la France</option></select></label>
+      <label>Taille minimum<select id="pSize"><option value="">Toutes tailles</option><option value="20">20 salariés et plus</option><option value="50">50 salariés et plus</option><option value="250" selected>250 salariés et plus</option><option value="1000">1 000 salariés et plus</option></select></label>
+      <label id="pQBox">Nom ou mot-clé <small>facultatif</small><input id="pQ" placeholder="ex. assurance, Thales…"></label>
+      <label class="adm hidden" id="pKwBox">Mots-clés des offres d'alternance <small>séparés par des virgules</small><input id="pKw" value="cybersécurité, sécurité informatique, réseaux"></label>
+    </div>
+    <details class="adv" id="pMoreF"><summary id="pMoreSum">Plus de filtres</summary><div class="in"><div class="pgrid">
+      <label>Chiffre d'affaires minimum<select id="pCa"><option value="0">Peu importe</option><option value="2000000">2 M€</option><option value="10000000" selected>10 M€</option><option value="50000000">50 M€</option><option value="250000000">250 M€</option><option value="1000000000">1 Md€</option></select></label>
       <label>Départements <small>vide = tous</small><input id="pDeps" placeholder="ex. 75, 92, 69"></label>
       <label>Autour de la ville <small>facultatif</small><span class="near"><input id="pCity" list="pCities" placeholder="ex. Lyon, Lille 59000" autocomplete="off"><select id="pRadius" aria-label="Rayon"><option value="5">5 km</option><option value="10">10 km</option><option value="20" selected>20 km</option><option value="30">30 km</option><option value="50">50 km</option></select></span><datalist id="pCities"></datalist></label>
-      <label>Taille minimum<select id="pSize"><option value="">Toutes tailles</option><option value="20">20 salariés et plus</option><option value="50">50 salariés et plus</option><option value="250" selected>250 salariés et plus</option><option value="1000">1 000 salariés et plus</option></select></label>
-      <label>Chiffre d'affaires minimum<select id="pCa"><option value="0">Peu importe</option><option value="2000000">2 M€</option><option value="10000000" selected>10 M€</option><option value="50000000">50 M€</option><option value="250000000">250 M€</option><option value="1000000000">1 Md€</option></select></label>
       <label class="adm">Métier recherché <small>fiche de poste et scan des offres</small><select id="pMetier"><option value="">Mots-clés libres</option></select></label>
-      <label class="adm hidden" id="pKwBox">Mots-clés des offres d'alternance <small>séparés par des virgules</small><input id="pKw" value="cybersécurité, sécurité informatique, réseaux"></label>
-      <label id="pQBox">Nom ou mot-clé <small>facultatif</small><input id="pQ" placeholder="ex. assurance, Thales…"></label>
-    </div>
+    </div></div></details>
     <div class="keys hidden adm" id="pFiche"></div>
     <div class="row"><button class="btn" id="pSearch">Rechercher</button><span class="muted" id="pStatus"></span></div>
     <div class="keys hidden adm" id="pKeys"></div>
@@ -302,30 +324,32 @@
       <select id="pInd" style="width:auto" title="Filtrer les résultats par industrie"></select>
       <select id="pSort" style="width:auto"><option value="score">Trier par score</option><option value="ca">Trier par chiffre d'affaires</option><option value="growth">Trier par croissance</option><option value="eff">Trier par effectif</option><option value="name">Trier par nom</option></select>
       <span style="flex:1"></span>
+      <details class="more" id="pMoreAct"><summary class="btn ghost">Autres actions</summary><div class="menu">
       <button class="btn ghost adm" id="pJobsAll" title="Cherche les offres d'alternance de chaque société sélectionnée sur les sites d'emploi (2 recherches web par société)">Scanner les offres</button>
       <button class="btn ghost" id="pProjAll" title="Cherche les projets (rachats, fusions, nouveaux sites) et les certifications de chaque société sélectionnée (2 recherches web par société)">Projets et certifications</button>
+      <button class="btn ghost" id="pExport">Exporter en CSV</button>
+      </div></details>
       <button class="btn ghost" id="pFind">Trouver les RSSI</button>
-      <button class="btn ghost" id="pExport">Exporter</button>
-      <button class="btn adm" id="pAdd">Ajouter au CRM</button>
+      <button class="btn adm" id="pAdd">Ajouter et vérifier</button>
     </div>
     <div id="pList"></div>
     <div class="row hidden" id="pMoreRow"><button class="btn ghost" id="pMore">Charger plus de résultats</button></div>
   </section>
 
   <section class="card adm" id="importCard">
-    <h2><span class="step">1</span>Importer tes contacts</h2>
+    <h2><span class="step">+</span>Ou importer ta propre liste</h2>
     <input type="file" id="file" accept=".csv,.txt,.tsv" class="hidden">
     <div class="drop" id="drop" role="button" tabindex="0">
       <div class="big"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m0 0l-4 4m4-4l4 4M4 16v3a1 1 0 001 1h14a1 1 0 001-1v-3"/></svg></div>
       <div><b>Clique pour choisir un fichier</b> ou glisse-le ici</div>
       <small>CSV, TXT ou TSV — les colonnes peuvent être dans n'importe quel ordre, avec ou sans en-têtes</small>
     </div>
-    <div class="or">ou colle tes données</div>
+    <details class="adv" id="pasteBox"><summary>Ou coller des données</summary><div class="in">
     <textarea id="paste" placeholder="Acme;contact@acme.fr;06 12 34 56 78&#10;info@beta.fr;Beta SARL&#10;…"></textarea>
     <div class="row">
       <button class="btn" id="load">Charger ces données</button>
-      <button class="btn ghost hidden" id="reset">Tout effacer</button>
-    </div>
+    </div></div></details>
+    <div class="row"><button class="btn ghost hidden" id="reset">Tout effacer</button></div>
     <div class="banner hidden" id="vStatus"></div>
     <details class="adv hidden" id="mapBox">
       <summary>Réglages (colonnes et pays)</summary>
@@ -340,7 +364,7 @@
   </section>
 
   <section class="card hidden adm" id="todoCard">
-    <h2><span class="step">2</span>Vérifier<span class="count" id="todoCount"></span></h2>
+    <h2><span class="step">2</span>Vérifier les contacts<span class="count" id="todoCount"></span></h2>
     <div class="toolbar">
       <button class="btn" id="verify">Vérifier tout</button>
       <button class="btn ghost hidden" id="stop">Arrêter</button>
@@ -349,12 +373,13 @@
       <button class="btn ghost" id="export">Exporter en CSV</button>
     </div>
     <div id="progBox" class="hidden"><div class="progress"><i id="bar"></i></div><div id="prog"></div></div>
+    <div class="nextbar hidden" id="nextSend"><span id="nextTxt"></span><button class="btn" id="goSend" type="button">Leur écrire →</button></div>
     <div class="chips" id="filters"></div>
     <div id="todo"></div>
   </section>
 
   <section class="card hidden adm" id="sendCard">
-    <h2><span class="step">3</span>Envoyer un message</h2>
+    <h2><span class="step">3</span>Leur écrire</h2>
     <div class="seg" id="mode"><button data-m="one" class="on">Un contact</button><button data-m="auto">Envoi automatique</button></div>
     <div id="oneBox">
       <div class="maprow"><label>Destinataire</label><select id="to"></select></div>
@@ -372,10 +397,11 @@
         <option value="180">1 message toutes les 3 minutes</option>
       </select></div>
     </div>
+    <div class="maprow"><label>Modèle</label><div class="tpls"><button class="btn ghost small" id="tplHH" type="button">Invitation Hack &amp; Hook</button><button class="btn ghost small" id="tpl" type="button">Invitation alternance RSSI</button><span class="k">ou écris ton message</span></div></div>
     <div class="maprow"><label>Objet</label><input id="subject" placeholder="Objet du message"></div>
     <div class="maprow" style="align-items:start"><label>Message</label><textarea id="body" style="font-family:inherit;font-size:14px;min-height:150px" placeholder="Ton message…"></textarea></div>
     <div class="preview hidden" id="autoPreview"></div>
-    <p class="hint">Ton identité et la mention de désinscription sont ajoutées automatiquement en bas du message. Variables remplacées pour chaque contact : <code>{prenom}</code> <code>{nom}</code> <code>{poste}</code> <code>{entreprise}</code>. <button class="btn ghost small" id="tpl" type="button">Modèle : invitation alternance RSSI</button> <button class="btn ghost small" id="tplHH" type="button">Modèle : invitation Hack &amp; Hook (mai 2027)</button></p>
+    <p class="hint">Ton identité et la mention de désinscription sont ajoutées automatiquement en bas du message. Variables remplacées pour chaque contact : <code>{prenom}</code> <code>{nom}</code> <code>{poste}</code> <code>{entreprise}</code>.</p>
     <details class="hhbox" id="hhBox">
       <summary>Invitation Hack &amp; Hook : détails de l'événement</summary>
       <p class="hint">Le message s'adapte à chaque contact : famille de poste (RSSI, SOC, DSI, infrastructures, conformité, développement, RH, finance, direction), secteur de l'entreprise, NIS2 et DORA quand elle y est soumise (niveau « obligatoire »), rapprochement récent repéré au BODACC. Variables : <code>{salutation}</code> <code>{hh_objet}</code> <code>{hh_accroche}</code> <code>{hh_evenement}</code> <code>{hh_interet}</code> <code>{hh_appel}</code> <code>{hh_signature}</code> <code>{industrie}</code>. Ces réglages restent dans ce navigateur.</p>
@@ -398,7 +424,7 @@
   </section>
 
   <section class="card hidden adm" id="pipeCard">
-    <h2><span class="step">5</span>Pipeline et relances<span class="count" id="pipeCount"></span></h2>
+    <h2><span class="step">5</span>Réponses et relances<span class="count" id="pipeCount"></span></h2>
     <div class="autoinfo" id="pipeDue"></div>
     <div id="pipeProg" class="hidden"><div class="progress"><i id="pipeBar"></i></div></div>
     <div class="row" style="margin:0 0 16px"><button class="btn" id="pipeSend">Envoyer les relances dues</button><button class="btn ghost hidden" id="pipeStop">Arrêter</button><span class="muted" id="pipeMsg"></span></div>

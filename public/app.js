@@ -76,7 +76,7 @@ function ingest(t,fileName){
   ["cEmail","cPhone","cCompany"].forEach(id=>{$(id).innerHTML=opt;$(id).value="auto";});
   OPEN.clear();FILTER="all";$("search").value="";SRC=fileName||"";
   ["mapBox","reset","vStatus"].forEach(id=>$(id).classList.remove("hidden"));$("progBox").classList.add("hidden");
-  preview();toast(ROWS.length+" contact"+(ROWS.length>1?"s":"")+" chargé"+(ROWS.length>1?"s":"")+".","ok");
+  preview();toast(ROWS.length+" contact"+(ROWS.length>1?"s":"")+" chargé"+(ROWS.length>1?"s":"")+" : vérification lancée.","ok");$("pasteBox").open=false;autoVerify();
   $("todoCard").scrollIntoView({behavior:"smooth",block:"start"});}
 // Chargement : chaque ligne est analysée, puis toutes arrivent dans la liste.
 function preview(){
@@ -328,7 +328,15 @@ function renderHead(){
   $("verify").disabled=BUSY||!c.wait;
   $("verify").textContent=BUSY?"Vérification…":!c.wait&&c.all?"Tout est vérifié ✓":c.wait<c.all?"Vérifier les "+c.wait+" restant"+(c.wait>1?"s":""):"Vérifier tout";
   $("stop").classList.toggle("hidden",!BUSY);$("stop").disabled=STOP;
+  // Étape suivante : une fois tout vérifié, un bouton mène directement à l'envoi.
+  const ready=ROWS.filter(x=>x.rawEmail&&(state(x)==="ok"||state(x)==="warn")).length;
+  $("nextSend").classList.toggle("hidden",BUSY||!!c.wait||!c.all);
+  $("goSend").classList.toggle("hidden",!ready);
+  $("nextTxt").textContent=ready?ready+" contact"+(ready>1?"s":"")+" prêt"+(ready>1?"s":"")+" à recevoir un message"+(c.bad?" · "+c.bad+" écarté"+(c.bad>1?"s":"")+" (voir « Problèmes »)":"")+"."
+    :"Aucun contact n'a encore d'email utilisable. Dans « Trouver des sociétés », sélectionne-les puis clique sur « Trouver les RSSI », ou complète l'email dans chaque fiche.";
 }
+// Vérification lancée toute seule après un import ou un ajout depuis la recherche (une étape de moins).
+function autoVerify(){if(OFFLINE||BUSY||!ROWS.some(x=>!x.done))return;setTimeout(()=>{$("todoCard").scrollIntoView({behavior:"smooth",block:"start"});$("verify").click();},300);}
 function render(){
   renderHead();
   const q=$("search").value.trim().toLowerCase();
@@ -517,7 +525,6 @@ async function loadDeliv(){
   try{const r=await fetch("/api/antispam");if(!r.ok)return;const j=await r.json();const ch=(j.dns&&j.dns.checks)||[];
     if(!ch.length)return;const bad=ch.filter(c=>!c.ok).length;
     $("delivBox").classList.remove("hidden");$("delivBox").querySelector("summary").textContent="Délivrabilité de l'adresse d'envoi"+(j.dns.domain?" ("+j.dns.domain+")":"")+(bad?" — "+bad+" point"+(bad>1?"s":"")+" à corriger":" — OK");
-    if(bad)$("delivBox").open=true;
     $("deliv").innerHTML=ch.map(c=>`<div>${c.ok?"✅":"⚠️"} <b>${esc(c.label)}</b> : ${esc(c.detail)}</div>`).join("")
       +(j.paused?`<div style="margin-top:6px">⏸️ Envois en pause : ${esc(j.paused.reason)} <button class="btn ghost small" id="delivResume">Reprendre maintenant</button></div>`:"")
       +`<div style="margin-top:6px">${j.bounces} adresse${j.bounces>1?"s":""} en rebond (plus jamais contactée${j.bounces>1?"s":""}) · ${j.oneClick?"désinscription en un clic active":"désinscription en un clic inactive : indique PUBLIC_URL (adresse https du CRM) dans .env"}</div>`;
@@ -528,7 +535,9 @@ async function loadDeliv(){
 (function(){
   const nav=document.getElementById("subnav");if(!nav)return;
   const links=[...nav.querySelectorAll("a")],sec=a=>document.querySelector(a.getAttribute("href"));
-  const sync=()=>links.forEach(a=>{const s=sec(a);a.classList.toggle("hidden",!s||s.classList.contains("hidden")||getComputedStyle(s).display==="none");});
+  const shown=s=>!!s&&!s.classList.contains("hidden")&&getComputedStyle(s).display!=="none";
+  const guide=[...document.querySelectorAll(".guide a[data-need]")];
+  const sync=()=>{links.forEach(a=>a.classList.toggle("hidden",!shown(sec(a))));guide.forEach(a=>a.classList.toggle("off",!shown(sec(a))));};
   new MutationObserver(sync).observe(document.querySelector(".wrap"),{attributes:true,subtree:true,attributeFilter:["class"]});
   sync();
   const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting)links.forEach(a=>a.classList.toggle("on",sec(a)===e.target));}),{rootMargin:"-40% 0px -55% 0px"});
@@ -852,7 +861,7 @@ function pRender(){
   $("pFind").textContent="Trouver les RSSI"+(nSel?" ("+nSel+")":"");$("pFind").disabled=!nSel||PBUSY;
   $("pJobsAll").textContent="Scanner les offres"+(nSel?" ("+nSel+")":"");$("pJobsAll").disabled=!nSel||JBUSY;
   $("pProjAll").textContent="Projets et certifications"+(nSel?" ("+nSel+")":"");$("pProjAll").disabled=!nSel||JBUSY;
-  $("pAdd").textContent="Ajouter au CRM"+(nSel?" ("+nSel+")":"");$("pAdd").disabled=!nSel;
+  $("pAdd").textContent="Ajouter et vérifier"+(nSel?" ("+nSel+")":"");$("pAdd").disabled=!nSel;
   $("pAll").checked=shown.length>0&&shown.every(p=>PSEL.has(p.siren));
   $("pMoreRow").classList.toggle("hidden",PMODE!=="registre"||PPAGE>=PPAGES||!PROS.length);
 }
@@ -991,7 +1000,7 @@ $("pAdd").onclick=()=>{
   });
   render();$("mapBox").classList.remove("hidden");$("reset").classList.remove("hidden");
   toast(added+" société"+(added>1?"s":"")+" ajoutée"+(added>1?"s":"")+" au CRM"+(noMail?" ("+noMail+" sans email : complète-les avant l'envoi)":"")+(dup?" · "+dup+" déjà présente"+(dup>1?"s":""):"")+".",added?"ok":"bad");
-  if(added)$("todoCard").scrollIntoView({behavior:"smooth",block:"start"});
+  if(added)autoVerify();
 };
 $("pExport").onclick=()=>{
   const cell=csvCell;
@@ -1021,6 +1030,22 @@ $("tplHH").onclick=()=>{
   draft();renderAuto();$("hhBox").open=true;
   const m=HH.missing();toast(m.length?"Modèle chargé : complète les détails de l'événement ("+m.join(", ")+"). L'aperçu montre le message de chaque contact.":"Modèle chargé : l'aperçu montre le message adapté à chaque contact.","ok");
 };
+// « Leur écrire → » : ouvre l'envoi automatique, prêt à choisir un modèle.
+$("goSend").onclick=()=>{
+  // Aucun contact « OK » mais des contacts « à contrôler » : on les inclut (l'aperçu et la confirmation d'envoi permettent de relire).
+  if(!ROWS.some(x=>x.rawEmail&&state(x)==="ok")&&ROWS.some(x=>x.rawEmail&&state(x)==="warn")&&!$("incWarn").checked){$("incWarn").checked=true;toast("Contacts « à contrôler » inclus : relis l'aperçu avant de lancer l'envoi.","ok");}
+  const b=$("mode").querySelector('[data-m="auto"]');if(b&&MODE!=="auto")b.click();else renderAuto();$("sendCard").scrollIntoView({behavior:"smooth",block:"start"});};
+// « Plus de filtres » : le résumé montre les filtres actifs même quand le panneau est fermé.
+function pMoreSync(){
+  const on=[];const ca=$("pCa");if(+ca.value>0)on.push("CA ≥ "+ca.options[ca.selectedIndex].text);
+  if($("pDeps").value.trim())on.push("dép. "+$("pDeps").value.trim());
+  if($("pCity").value.trim())on.push("autour de "+$("pCity").value.trim()+" ("+$("pRadius").value+" km)");
+  const m=$("pMetier");if(m.value&&!document.body.classList.contains("limited"))on.push(m.options[m.selectedIndex].text);
+  $("pMoreSum").textContent="Plus de filtres"+(on.length?" · "+on.join(" · "):"");
+}
+["pCa","pDeps","pCity","pRadius","pMetier"].forEach(id=>{$(id).addEventListener("change",pMoreSync);$(id).addEventListener("input",pMoreSync);});
+// Menu « Autres actions » : se referme après un choix ou un clic ailleurs.
+document.addEventListener("click",e=>{const m=$("pMoreAct");if(m.open&&(!m.contains(e.target)||e.target.closest(".menu .btn")))m.open=false;});
 pInit();
 
 // ================= Pipeline et relances =================
@@ -1119,3 +1144,4 @@ $("pipeSend").onclick=async()=>{
 $("pipeStop").onclick=()=>{PIPE_STOP=true;$("pipeMsg").textContent="Arrêt en cours…";};
 loadPipe();setInterval(()=>{if(!PIPE_RUN&&!document.hidden)loadPipe();},60000);
 const _lc=loadConfig;loadConfig=async function(){await _lc();pKeys();};loadConfig();
+setTimeout(pMoreSync,400); // après la restauration des filtres enregistrés
